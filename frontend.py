@@ -12,13 +12,18 @@ from fasthtml.common import *
 from loguru import logger
 from pipecat.transports.daily.transport import DailyParams, DailyTransport
 
-from bot import SESSION_SECONDS, run_bot, setup_logging
+from bot import SESSION_SECONDS, run_bot, setup_logging, stop_logging
+from bot_live import run_bot as run_live_bot
+from bot_live import setup_logging as setup_live_logging
 
 load_dotenv()
 
 app, rt = fast_app()
 
 SESSIONS: dict[str, dict] = {}
+
+# Matches the Daily room expiry, so a call that never ends cannot hold memory.
+ROOM_TTL_SECONDS = 3600
 
 STYLE = """
 :root { color-scheme: dark; }
@@ -114,8 +119,7 @@ def page(*content, title: str = "Practice interview", main_cls: str = "container
     return Title(title), Style(STYLE), Main(*content, cls=main_cls)
 
 
-@rt
-def index():
+def landing(action, mode: str = "cascade"):
     return page(
         Div(
             Div(cls="orb"),
@@ -131,12 +135,23 @@ def index():
             ),
             Form(
                 Button("Start practice interview", type="submit"),
-                action=post.to(),
+                action=action,
                 method="post",
             ),
+            P("Live conversation", cls="muted") if mode == "live" else "",
             cls="card",
         )
     )
+
+
+@rt
+def index():
+    return landing(post.to())
+
+
+@rt
+def live():
+    return landing(live_start.to(), "live")
 
 
 async def create_daily_session() -> dict:
@@ -144,7 +159,7 @@ async def create_daily_session() -> dict:
     api_url = os.getenv("DAILY_API_URL", "https://api.daily.co/v1")
     headers = {"Authorization": f"Bearer {api_key}"}
     name = f"tp-{uuid.uuid4().hex[:10]}"
-    exp = int(time.time()) + 3600
+    exp = int(time.time()) + ROOM_TTL_SECONDS
 
     async with httpx.AsyncClient(timeout=20) as client:
         room_response = await client.post(
@@ -192,23 +207,66 @@ async def create_daily_session() -> dict:
     }
 
 
-@rt("/start")
-async def post():
+async def expire_session(session_id: str, task: asyncio.Task) -> None:
+    """Cancel a call that outlives its room, e.g. a tab closed before joining."""
+    await asyncio.sleep(ROOM_TTL_SECONDS)
+    if not task.done():
+        logger.warning(f"Session {session_id} hit the room TTL; cancelling")
+        task.cancel()
+
+
+def end_session(session_id: str, task: asyncio.Task) -> None:
+    """Drop the session and its log sink once the bot task finishes."""
+    session = SESSIONS.pop(session_id, None)
+    if session is None:
+        return
+
+    expiry = session.get("expiry")
+    if expiry and not expiry.done():
+        expiry.cancel()
+
+    if not task.cancelled() and (error := task.exception()):
+        logger.opt(exception=error).error(f"Session {session_id} failed")
+    stop_logging(session["log_sink"])
+    logger.info(f"Ended UI session {session_id}")
+
+
+async def start_session(mode: str):
     session = await create_daily_session()
     session_id = uuid.uuid4().hex
 
-    setup_logging(session["room_url"])
+    if mode == "live":
+        session["log_sink"] = setup_live_logging(session["room_url"])
+        runner = run_live_bot
+    else:
+        session["log_sink"] = setup_logging(session["room_url"])
+        runner = run_bot
+
     transport = DailyTransport(
         session["room_url"],
         session["bot_token"],
         "Chris",
         params=DailyParams(audio_in_enabled=True, audio_out_enabled=True),
     )
-    session["task"] = asyncio.create_task(run_bot(transport, session["room_url"]))
+    task = asyncio.create_task(runner(transport, session["room_url"]))
+    session["task"] = task
+    session["mode"] = mode
     SESSIONS[session_id] = session
-    logger.info(f"Started UI session {session_id} in {session['room_name']}")
+    session["expiry"] = asyncio.create_task(expire_session(session_id, task))
+    task.add_done_callback(lambda finished: end_session(session_id, finished))
+    logger.info(f"Started {mode} UI session {session_id} in {session['room_name']}")
 
     return Redirect(call.to(session_id=session_id))
+
+
+@rt("/start")
+async def post():
+    return await start_session("cascade")
+
+
+@rt("/live/start")
+async def live_start():
+    return await start_session("live")
 
 
 CALL_JS = """

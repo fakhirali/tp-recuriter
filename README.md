@@ -60,10 +60,14 @@ between the candidate and the interviewer.
 uv run bot_live.py --transport daily
 ```
 
-`OPENAI_LIVE_MODEL` defaults to `gpt-live-1.1` and `OPENAI_LIVE_VOICE` to the
-API's default voice. `OPENAI_LIVE_STORE=true` keeps each session for 30 days as
-a stereo WAV (candidate on the left, interviewer on the right); storage is off
-by default, as in the API.
+`OPENAI_LIVE_MODEL` defaults to `gpt-live-1.1` and `OPENAI_LIVE_VOICE` to
+`meridian`, a North American masculine voice. `OPENAI_LIVE_STORE=true` keeps
+each session for 30 days as a stereo WAV (candidate on the left, interviewer on
+the right); storage is off by default, as in the API.
+
+The FastHTML app exposes the same live model at `http://localhost:8000/live`.
+The `/live` start button creates a room and runs `bot_live.py` instead of the
+cascaded pipeline; the call screen is the same.
 
 Each spoken turn is written to the session log as `[candidate] ...` or
 `[chris] ...`, one line per turn, alongside the Pipecat metrics.
@@ -126,7 +130,7 @@ call; a clean candidate WAV for scoring will come from the worker later.
 | `ELEVENLABS_API_KEY` / `ELEVENLABS_VOICE_ID` | Interviewer voice (Chris, premade) |
 | `ELEVENLABS_SPEED` | Voice pace, default 1.1 |
 | `OPENAI_API_KEY` / `OPENAI_MODEL` | Interviewer LLM, default `gpt-6-luna` |
-| `OPENAI_LIVE_MODEL` / `OPENAI_LIVE_VOICE` | GPT-Live interviewer, default `gpt-live-1.1` and API voice |
+| `OPENAI_LIVE_MODEL` / `OPENAI_LIVE_VOICE` | GPT-Live interviewer, default `gpt-live-1.1` and `meridian` |
 | `OPENAI_LIVE_STORE` | `true` keeps a 30-day stereo recording of the live session |
 | `SESSION_SECONDS` | Interview length, default 300 |
 | `END_GRACE_SECONDS` | Fallback wait if `end_interview` is not called, default 15 |

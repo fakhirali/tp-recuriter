@@ -244,15 +244,27 @@ async def run_bot(transport: BaseTransport, room_url: str) -> None:
         await delete_daily_room(room_url)
 
 
-def setup_logging(room_url: str) -> None:
-    """Write every session to its own log file, including Pipecat metrics."""
+def setup_logging(room_url: str) -> int:
+    """Write every session to its own log file, including Pipecat metrics.
+
+    Returns the sink id so the caller can detach it when the session ends.
+    """
     logs = Path("logs")
     logs.mkdir(exist_ok=True)
     room = room_url.rstrip("/").rsplit("/", 1)[-1] or "session"
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     path = logs / f"{room}-{stamp}.log"
-    logger.add(str(path), level="DEBUG", enqueue=True)
+    sink_id = logger.add(str(path), level="DEBUG", enqueue=True)
     logger.info(f"Writing session logs to {path}")
+    return sink_id
+
+
+def stop_logging(sink_id: int) -> None:
+    """Detach a session log sink; later sessions must not write into it."""
+    try:
+        logger.remove(sink_id)
+    except ValueError:
+        pass
 
 
 async def bot(runner_args: RunnerArguments) -> None:

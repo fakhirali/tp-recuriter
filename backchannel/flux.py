@@ -263,7 +263,13 @@ class BackchannelFluxSTTService(DeepgramFluxSTTService):
         if frame.sample_rate != self._vad.sample_rate:
             self._analyzer.set_sample_rate(frame.sample_rate)
             self._vad.set_sample_rate(frame.sample_rate)
-        for decision in self._analyzer.append_audio(frame.audio, num_channels=frame.num_channels):
+        # ONNX inference is synchronous and CPU-bound, so it runs in a thread to
+        # keep the event loop free for other sessions. Pipecat delivers this
+        # processor's frames one at a time, so the analyzer state stays ordered.
+        decisions = await asyncio.to_thread(
+            self._analyzer.append_audio, frame.audio, num_channels=frame.num_channels
+        )
+        for decision in decisions:
             await self._handle_decision(decision)
 
         state = await self._vad.analyze_audio(frame.audio)

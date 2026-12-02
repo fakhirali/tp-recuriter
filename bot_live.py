@@ -70,8 +70,8 @@ async def run_bot(transport: BaseTransport, room_url: str) -> None:
         api_key=os.environ["OPENAI_API_KEY"],
         settings=OpenAILiveLLMService.Settings(
             model=os.getenv("OPENAI_LIVE_MODEL", "gpt-live-1.1"),
-            # None leaves the voice to the API default ("marin").
-            voice=os.getenv("OPENAI_LIVE_VOICE") or None,
+            # GPT-Live "meridian" is a North American masculine voice.
+            voice=os.getenv("OPENAI_LIVE_VOICE") or "meridian",
             system_instruction=SYSTEM_INSTRUCTION,
             # Off by default, like the API. With OPENAI_LIVE_STORE=true the
             # session is kept for 30 days as a stereo WAV: candidate on the
@@ -198,16 +198,20 @@ async def run_bot(transport: BaseTransport, room_url: str) -> None:
     await runner.add_workers(worker)
     await runner.run()
 
+    if not ending:
+        await delete_daily_room(room_url)
 
-def setup_logging(room_url: str) -> None:
+
+def setup_logging(room_url: str) -> int:
     """Write every session to its own log file, including Pipecat metrics."""
     logs = Path("logs")
     logs.mkdir(exist_ok=True)
     room = room_url.rstrip("/").rsplit("/", 1)[-1] or "session"
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     path = logs / f"{room}-live-{stamp}.log"
-    logger.add(str(path), level="DEBUG", enqueue=True)
+    sink_id = logger.add(str(path), level="DEBUG", enqueue=True)
     logger.info(f"Writing session logs to {path}")
+    return sink_id
 
 
 async def bot(runner_args: RunnerArguments) -> None:
