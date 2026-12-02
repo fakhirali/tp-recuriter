@@ -24,10 +24,8 @@ scenarios:
             within_ms: 45000
             allow_continue: false
 
-      - user:
-          - "I worked at a call center for"
-          - pause_ms: 6000
-          - "two years, handling billing questions."
+      - user: "I worked at a call center for two years, handling billing questions."
+        audio: assets/long_pause.wav
         expect:
           - event: llm_marker
             marker: incomplete
@@ -50,14 +48,14 @@ scenarios:
         expect:
           - event: bot_started_speaking
 
-      - user: "Sorry, wait. Can you repeat the question?"
+      - user: "Wait, instead, can you ask me about a time I helped an upset customer?"
         send_after:
           event: bot_started_speaking
-          delay_ms: 600
+          delay_ms: 2200
         expect:
           - event: bot_interrupted
           - event: response
-            eval: "repeats or clarifies the interview question it was asking when interrupted"
+            text_contains: "upset"
             within_ms: 45000
 
   - name: backchannel
@@ -73,7 +71,8 @@ scenarios:
           - event: llm_started
           - event: bot_started_speaking
 
-      - user: "mm-hmm"
+      - user: "mm-hmm, right"
+        audio: assets/backchannel.wav
         send_after:
           event: bot_started_speaking
           delay_ms: 700

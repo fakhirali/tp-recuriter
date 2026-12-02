@@ -87,10 +87,18 @@ uv run evals/make_assets.py
 ```
 
 The script uses Edge TTS (`edge-tts` dev dependency) for regional names and
-voices, then mixes pink noise at 15/10/5 dB, café babble and TV speech at 10 dB.
-The generated WAVs are committed, so a normal eval run needs no asset
-generation. Expectations use a 45-second response budget because audio-mode
-transcription and judging can take much longer than the conversational turn.
+voices. It also generates a six-second mid-sentence pause clip and a clean
+“uh-huh” backchannel clip. Noise cases mix pink noise at 15/10/5 dB, café
+babble and TV speech at 10 dB. The generated WAVs are committed, so a normal
+eval run needs no asset generation. Expectations use a 45-second response
+budget because audio-mode transcription and judging can take much longer than
+the conversational turn.
+
+The live barge-in case checks that GPT-Live stops speaking and then asks the
+requested upset-customer question. The live long-pause case allows a natural
+backchannel but fails if the agent asks a question while the candidate is still
+mid-sentence. The cascade long-pause case is strict: it uses the incomplete-turn
+marker and requires no spoken response during the pause.
 
 ## Services
 

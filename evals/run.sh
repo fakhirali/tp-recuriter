@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.."
 
 args=("$@")
 if [ "${1:-}" = "run" ]; then
-  stamp=$(date +%Y%m%d-%H%M%S)
+  stamp=$(date +%Y%m%d-%H%M%S)-$$
   has_audio=false
   has_record_dir=false
   has_logs_dir=false

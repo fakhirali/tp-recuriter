@@ -29,7 +29,10 @@ from pipecat.observers.user_bot_latency_observer import UserBotLatencyObserver
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker
 from pipecat.processors.aggregators.llm_context import LLMContext
-from pipecat.processors.aggregators.llm_response_universal import LLMContextAggregatorPair
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
 from pipecat.runner.types import RunnerArguments
 from pipecat.runner.utils import create_transport
 from pipecat.services.llm_service import FunctionCallParams
@@ -38,6 +41,11 @@ from pipecat.services.openai.live.llm import OpenAILiveLLMService
 from pipecat.services.openai.responses.llm import OpenAIResponsesLLMService
 from pipecat.transports.base_transport import BaseTransport
 from pipecat.transports.daily.transport import DailyParams
+from pipecat.turns.user_turn_strategies import (
+    ExternalUserTurnStrategies,
+    MergeMode,
+    UserTurnStrategiesParams,
+)
 from pipecat.workers.runner import WorkerRunner
 
 from costs import UsageObserver, log_call_cost
@@ -57,8 +65,10 @@ Run a practice interview. The five-minute timer is a maximum, not a target.
 - Ask one question at a time. Cover all four core questions: tell me about yourself; why this role; a time you helped an upset customer; how you would handle an angry customer. Ask one short follow-up if an answer is thin.
 - Keep every reply to one or two short spoken sentences. No lists, bullets, emojis, or stage directions.
 - Never talk over the candidate. If interrupted, stop and respond to what they actually said.
+- If the candidate asks you to repeat or clarify, repeat the exact question you asked immediately before. Do not switch to a different question.
 - Do not score, correct, or give feedback during the interview. Feedback comes after the call.
-- If the candidate is quiet, wait. Do not fill every pause.
+- If the candidate is quiet, wait. Do not fill every pause. Never say "mm-hmm", "okay", "right", or any filler while the candidate is mid-answer. Wait silently.
+- If the candidate's sentence ends on a word like "for", "and", "because", or "to", they are not finished. Wait silently; do not thank them or ask a question until the thought is complete. If they stop mid-sentence, wait at least 8 seconds of silence before speaking.
 - Once you have asked all four core questions AND at least 1.5 minutes have passed, thank the candidate, say the practice interview is complete, say goodbye, and ask the backend to end the call in the same turn. Do not wait for the candidate to say goodbye.
 - Never end before both conditions are true. If the candidate seems finished but you have not asked all four core questions, ask the next one. If 1.5 minutes have not passed, keep the interview going.
 - If the five-minute timer fires, wrap up then even if some questions are still unanswered.
@@ -148,10 +158,19 @@ async def run_bot(
     )
 
     context = LLMContext(tools=[end_interview])
-    # The service proposes turn boundaries from the API's transcript turns, and
-    # the aggregator pair resolves them without broadcasting interruptions: the
-    # live model handles being talked over itself.
-    user_aggregator, assistant_aggregator = LLMContextAggregatorPair(context)
+    # The live model proposes turn boundaries from the API transcript and
+    # normally leaves interruptions to itself. Re-enable interruption frames so
+    # the output transport actually stops when the candidate talks over Chris.
+    user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+        context,
+        user_params=LLMUserAggregatorParams(
+            user_turn_strategies=ExternalUserTurnStrategies(enable_interruptions=True),
+            user_turn_strategies_params=UserTurnStrategiesParams(
+                start_merge_mode=MergeMode.REPLACE,
+                stop_merge_mode=MergeMode.REPLACE,
+            ),
+        ),
+    )
 
     pipeline = Pipeline(
         [

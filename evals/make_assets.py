@@ -177,10 +177,27 @@ async def main() -> None:
     print(f"generating {tv.name} (en-US-ChristopherNeural)")
     await synthesize(TV_TEXT, "en-US-ChristopherNeural", tv)
     print("mixing noise_tv_10db.wav")
-    write_wav(
-        ASSETS / "noise_tv_10db.wav",
-        mix_at_snr(speech, fit_length(as_float(tv), len(speech)), 10),
+    tv_mix = mix_at_snr(speech, fit_length(as_float(tv), len(speech)), 10)
+    # A short tail of silence lets the agent finish the turn before the next
+    # capture window; the TV bed itself is still present under the speech.
+    tv_mix = np.concatenate([tv_mix, np.zeros(SAMPLE_RATE, dtype=np.float32)])
+    write_wav(ASSETS / "noise_tv_10db.wav", tv_mix)
+
+    first = ASSETS / "_long_first.wav"
+    second = ASSETS / "_long_second.wav"
+    print("generating long_pause.wav")
+    await synthesize("I worked at a call center for", "en-US-AriaNeural", first)
+    await synthesize(
+        "two years, handling billing questions.", "en-US-AriaNeural", second
     )
+    pause = np.zeros(SAMPLE_RATE * 6, dtype=np.float32)
+    write_wav(
+        ASSETS / "long_pause.wav",
+        np.concatenate([as_float(first), pause, as_float(second)]),
+    )
+
+    print("generating backchannel.wav")
+    await synthesize("Uh-huh.", "en-US-AriaNeural", ASSETS / "backchannel.wav")
 
     for path in ASSETS.glob("_*.wav"):
         path.unlink()
