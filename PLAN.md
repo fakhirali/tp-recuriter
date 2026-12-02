@@ -26,8 +26,10 @@ a native-speaker ideal or give generic advice that does not use their own words.
 
 - **Server-side Pipecat pipeline.** The browser only joins a Daily room. Every
   vendor key and every turn decision stays on the server.
-- **Daily for WebRTC.** Echo cancellation, mobile audio and recording are handled
-  by the transport, not by custom client code.
+- **Daily for WebRTC.** Echo cancellation and mobile audio are handled by the
+  transport, not by custom client code.
+- **Daily cloud-audio-only recording.** Enabled on the room and candidate token
+  by the session server, with its own consent.
 - **Deepgram Flux for STT.** Model-native end-of-turn, not silence thresholds.
 - **Pipecat's LLM turn-completion gate.** A thinking pause is not a finished
   answer; the LLM marks a turn complete or incomplete before replying.

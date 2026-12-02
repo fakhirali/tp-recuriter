@@ -30,6 +30,13 @@ uv run bot.py --transport daily
 `bot.py` uses Pipecat's runner, which creates a Daily room and prints the URL to
 open. To use an existing room, set `DAILY_ROOM_URL` and `DAILY_TOKEN`.
 
+The Pipecat init skill is a local development aid, not a runtime dependency, and
+is git-ignored. Reinstall it with:
+
+```bash
+npx skills add pipecat-ai/skills --skill init
+```
+
 ## What the pipeline does
 
 ```text
@@ -46,6 +53,21 @@ Daily input -> Flux STT (+ backchannel gate) -> user aggregator
 - Interruptions, barge-in, context truncation and resampling are Pipecat
   components. The only custom logic is the interview prompt and the 3-minute
   timer.
+
+## Recording
+
+Sessions use Daily cloud-audio-only recording. The session server enables it
+when it creates the room and candidate token:
+
+```json
+{
+  "enable_recording": "cloud-audio-only",
+  "start_cloud_recording": true
+}
+```
+
+Recording is a separate consent from processing. The recording is the mixed
+call; a clean candidate WAV for scoring will come from the worker later.
 
 ## Configuration
 

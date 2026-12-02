@@ -149,6 +149,8 @@ activemq-data/
 
 # Environments
 .env
+.env.*
+!.env.example
 .envrc
 .venv
 env/
@@ -223,4 +225,16 @@ skills-lock.json
 logs/
 recordings/
 *.jsonl
+*.db
+*.sqlite
+*.sqlite3
+*.onnx
+*.pem
+*.key
+.cache/
+.pytest_cache/
+.pyright/
+.idea/
+.vscode/
+node_modules/
 .DS_Store
