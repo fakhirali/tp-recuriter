@@ -16,7 +16,7 @@ a native-speaker ideal or give generic advice that does not use their own words.
 
 1. Opens from a link in a phone browser. No install, no account.
 2. Explains what happens to the voice recording and asks for the microphone.
-3. Runs a three-minute voice interview: one AI interviewer, 3–4 entry-level
+3. Runs a five-minute voice interview: one AI interviewer, 3–4 entry-level
    customer-service questions, short follow-ups, no talking over the candidate.
 4. Shows feedback on fluency, pace and grammar with 2–3 tips quoted from the
    candidate's answers.

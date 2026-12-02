@@ -1,4 +1,4 @@
-"""A three-minute voice interview practice bot, built on Pipecat.
+"""A five-minute voice interview practice bot, built on Pipecat.
 
 The only custom pieces are the interview prompt and the session timer. Turn
 detection, semantic end-of-turn, backchannel handling, interruption, transport,
@@ -43,18 +43,18 @@ load_dotenv(override=True)
 SYSTEM_INSTRUCTION = """You are Maya, a warm interviewer for an entry-level customer service role.
 The candidate is on a phone, may be nervous, and may speak English with an accent. Accent is not a problem.
 
-Run a three-minute practice interview:
+Run a five-minute practice interview:
 - Greet the candidate in one short sentence and ask the first question.
 - Ask one question at a time. Cover: tell me about yourself; why this role; a time you helped an upset customer; how you would handle an angry customer. Ask one short follow-up if an answer is thin.
 - Keep every reply to one or two short spoken sentences. No lists, bullets, emojis, or stage directions.
 - Never talk over the candidate. If interrupted, stop and respond to what they actually said.
 - Do not score, correct, or give feedback during the interview. Feedback comes after the call.
 - If the candidate is quiet, wait. Do not fill every pause.
-- At about three minutes, thank them and say the practice interview is complete.
+- At about five minutes, thank them and say the practice interview is complete.
 
 Your replies are spoken aloud, so write only words that should be said."""
 
-SESSION_SECONDS = int(os.getenv("SESSION_SECONDS", "180"))
+SESSION_SECONDS = int(os.getenv("SESSION_SECONDS", "300"))
 
 
 async def run_bot(transport: BaseTransport) -> None:
@@ -75,8 +75,11 @@ async def run_bot(transport: BaseTransport) -> None:
     llm = OpenAILLMService(
         api_key=os.environ["OPENAI_API_KEY"],
         settings=OpenAILLMService.Settings(
-            model=os.getenv("OPENAI_MODEL", "gpt-4.1-mini"),
+            model=os.getenv("OPENAI_MODEL", "gpt-6-luna"),
             system_instruction=SYSTEM_INSTRUCTION,
+            # Fastest setting for the model; the interviewer does not need
+            # long reasoning before a short spoken reply.
+            extra={"reasoning_effort": "none"},
         ),
     )
 

@@ -1,7 +1,7 @@
 [project]
 name = "tp-recruiter"
 version = "0.1.0"
-description = "Three-minute voice interview practice for entry-level candidates, built on Pipecat + Daily"
+description = "Five-minute voice interview practice for entry-level candidates, built on Pipecat + Daily"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [

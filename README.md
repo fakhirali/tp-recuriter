@@ -1,6 +1,6 @@
 # TPRecruiter
 
-A three-minute voice interview practice app for entry-level candidates. The
+A five-minute voice interview practice app for entry-level candidates. The
 candidate opens a link on their phone, agrees to the recording notice, and talks
 to an AI interviewer. After the call they get feedback on fluency, pace and
 grammar, with two or three tips quoted from what they said.
@@ -14,7 +14,7 @@ client, scoring and feedback page come next.
 - **Daily** — WebRTC transport (browser audio in/out)
 - **Deepgram Flux** — streaming STT with model-native end-of-turn detection
 - **ElevenLabs** — streaming TTS
-- **OpenAI** — interviewer LLM
+- **OpenAI `gpt-6-luna`** — interviewer LLM, reasoning effort `none` for latency
 - **Pipecat backchannel detector** — local 734k-param ONNX model that keeps the
   bot talking through "mm-hmm" and yields to "wait"
 
@@ -51,7 +51,7 @@ Daily input -> Flux STT (+ backchannel gate) -> user aggregator
   until it decides whether the candidate is backchanneling or taking the floor.
   Backchannels never reach the LLM context.
 - Interruptions, barge-in, context truncation and resampling are Pipecat
-  components. The only custom logic is the interview prompt and the 3-minute
+  components. The only custom logic is the interview prompt and the 5-minute
   timer.
 
 ## Recording
@@ -76,8 +76,8 @@ call; a clean candidate WAV for scoring will come from the worker later.
 | `DAILY_API_KEY` | Creates the Daily room and token |
 | `DEEPGRAM_API_KEY` | Flux STT |
 | `ELEVENLABS_API_KEY` / `ELEVENLABS_VOICE_ID` | Interviewer voice |
-| `OPENAI_API_KEY` / `OPENAI_MODEL` | Interviewer LLM |
-| `SESSION_SECONDS` | Interview length, default 180 |
+| `OPENAI_API_KEY` / `OPENAI_MODEL` | Interviewer LLM, default `gpt-6-luna` |
+| `SESSION_SECONDS` | Interview length, default 300 |
 
 ## Third-party code
 
