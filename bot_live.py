@@ -42,7 +42,7 @@ from observers import CandidateTranscriptObserver
 load_dotenv(override=True)
 
 # Same interviewer brief as bot.py, kept here so this entrypoint stands alone.
-SYSTEM_INSTRUCTION = """You are Maya, a warm interviewer for an entry-level customer service role.
+SYSTEM_INSTRUCTION = """You are Chris, a warm interviewer for an entry-level customer service role.
 The candidate is on a phone, may be nervous, and may speak English with an accent. Accent is not a problem.
 
 Run a five-minute practice interview:
@@ -121,7 +121,7 @@ async def run_bot(transport: BaseTransport, room_url: str) -> None:
         text = " ".join("".join(reply).split())
         reply.clear()
         if text:
-            logger.info(f"[maya] {text}")
+            logger.info(f"[chris] {text}")
 
     worker = PipelineWorker(
         pipeline,
@@ -218,7 +218,7 @@ async def bot(runner_args: RunnerArguments) -> None:
             transport = DailyTransport(
                 runner_args.room_url,
                 runner_args.token,
-                "Maya",
+                "Chris",
                 params=DailyParams(
                     audio_in_enabled=True,
                     audio_out_enabled=True,

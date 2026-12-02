@@ -66,7 +66,7 @@ a stereo WAV (candidate on the left, interviewer on the right); storage is off
 by default, as in the API.
 
 Each spoken turn is written to the session log as `[candidate] ...` or
-`[maya] ...`, one line per turn, alongside the Pipecat metrics.
+`[chris] ...`, one line per turn, alongside the Pipecat metrics.
 
 The live bot ends the call the same way as `bot.py`: at five minutes it asks for
 a goodbye, waits `END_GRACE_SECONDS`, then deletes the Daily room so the
@@ -99,7 +99,7 @@ Daily input -> Flux STT (+ backchannel gate) -> user aggregator
   the tool in the same turn, and the tool waits for the farewell to finish
   before deleting the Daily room. That ends the call for the candidate too, not
   just the bot.
-- At five minutes the timer prompts Maya to wrap up and call the tool. If she
+- At five minutes the timer prompts Chris to wrap up and call the tool. If he
   does not, a fallback ends the call after `END_GRACE_SECONDS`.
 
 ## Recording
@@ -123,7 +123,8 @@ call; a clean candidate WAV for scoring will come from the worker later.
 |---|---|
 | `DAILY_API_KEY` | Creates the Daily room and token |
 | `DEEPGRAM_API_KEY` | Flux STT |
-| `ELEVENLABS_API_KEY` / `ELEVENLABS_VOICE_ID` | Interviewer voice |
+| `ELEVENLABS_API_KEY` / `ELEVENLABS_VOICE_ID` | Interviewer voice (Chris, premade) |
+| `ELEVENLABS_SPEED` | Voice pace, default 1.1 |
 | `OPENAI_API_KEY` / `OPENAI_MODEL` | Interviewer LLM, default `gpt-6-luna` |
 | `OPENAI_LIVE_MODEL` / `OPENAI_LIVE_VOICE` | GPT-Live interviewer, default `gpt-live-1.1` and API voice |
 | `OPENAI_LIVE_STORE` | `true` keeps a 30-day stereo recording of the live session |

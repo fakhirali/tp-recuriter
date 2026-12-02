@@ -88,7 +88,7 @@ a { color: #9ec5ff; }
   0%, 100% { transform: scale(0.82); opacity: 0.3; }
   50% { transform: scale(1); opacity: 0.8; }
 }
-.orb.maya, .orb.speaking { animation-duration: 1.1s; }
+.orb.interviewer, .orb.speaking { animation-duration: 1.1s; }
 .orb.you { background: radial-gradient(circle at 35% 30%, #d8ffe8, #57e3a2 42%, #1b9b74 70%, #0a3d32); box-shadow: 0 0 55px rgba(80, 230, 170, 0.55); }
 .orb.error { background: radial-gradient(circle at 35% 30%, #ffd4d4, #ff6b6b 45%, #8a1f2d 75%); box-shadow: 0 0 40px rgba(255, 100, 100, 0.4); animation: none; }
 .role { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.14em; color: #7f8aa8; margin: 0; }
@@ -122,7 +122,7 @@ def index():
             H1("Practice interview"),
             P(
                 "A five-minute voice interview for an entry-level customer service role. "
-                "Maya asks a few questions, listens, and follows up."
+                "Chris asks a few questions, listens, and follows up."
             ),
             P("Find a quiet spot if you can.", cls="muted"),
             P(
@@ -180,7 +180,7 @@ async def create_daily_session() -> dict:
         bot_response = await client.post(
             f"{api_url}/meeting-tokens",
             headers=headers,
-            json={"properties": {"room_name": name, "user_name": "Maya", "exp": exp}},
+            json={"properties": {"room_name": name, "user_name": "Chris", "exp": exp}},
         )
         bot_response.raise_for_status()
 
@@ -201,7 +201,7 @@ async def post():
     transport = DailyTransport(
         session["room_url"],
         session["bot_token"],
-        "Maya",
+        "Chris",
         params=DailyParams(audio_in_enabled=True, audio_out_enabled=True),
     )
     session["task"] = asyncio.create_task(run_bot(transport, session["room_url"]))
@@ -283,12 +283,12 @@ if (!Daily) {
   });
 
   call.on('joined-meeting', () => {
-    setMode('listening', 'Maya is joining…');
+    setMode('listening', 'Chris is joining…');
     startTimer();
   });
 
   call.on('participant-joined', ({ participant }) => {
-    if (!participant.local) setMode('listening', 'Maya is here. Say hello.');
+    if (!participant.local) setMode('listening', 'Chris is here. Say hello.');
   });
 
   call.on('track-started', ({ participant, track, type }) => {
@@ -315,11 +315,11 @@ if (!Daily) {
     const id = activeSpeaker && activeSpeaker.peerId;
     if (!id) setMode('listening', 'Listening…');
     else if (local && id === local.session_id) setMode('you', 'You are speaking…');
-    else setMode('maya', 'Maya is speaking…');
+    else setMode('interviewer', 'Chris is speaking…');
   });
 
   call.on('participant-left', ({ participant }) => {
-    if (!participant.local) finish('Maya has finished the practice.');
+    if (!participant.local) finish('Chris has finished the practice.');
   });
 
   call.on('left-meeting', () => showDone('The practice has ended.'));
@@ -367,7 +367,7 @@ async function pollStatus() {
   try {
     const response = await fetch(STATUS_URL);
     const data = await response.json();
-    if (data.ended) showDone('Maya has finished the practice.');
+    if (data.ended) showDone('Chris has finished the practice.');
   } catch (error) {}
 }
 
@@ -399,7 +399,7 @@ def call(session_id: str = ""):
             ),
             Div(
                 Div(Div(cls="orb", id="orb"), Div(cls="ring"), cls="orb-wrap"),
-                H1("Maya"),
+                H1("Chris"),
                 P("AI interviewer", cls="role"),
                 P("Connecting…", id="status", cls="status", aria_live="polite"),
                 cls="stage",
@@ -409,7 +409,7 @@ def call(session_id: str = ""):
                 cls="controls",
             ),
             Button(
-                "Tap to hear Maya", id="sound", cls="sound", type="button", hidden=True
+                "Tap to hear Chris", id="sound", cls="sound", type="button", hidden=True
             ),
             cls="live",
             id="live",
@@ -418,14 +418,14 @@ def call(session_id: str = ""):
             Div(cls="orb"),
             H1("Practice complete"),
             P("Nice work. You can try again whenever you're ready.", cls="muted"),
-            P("Maya has finished the practice.", id="done-status", cls="status"),
+            P("Chris has finished the practice.", id="done-status", cls="status"),
             A("Try again", href=index.to(), cls="button"),
             cls="done",
             id="done",
             hidden=True,
         ),
         Script(script),
-        title="Maya — practice interview",
+        title="Chris — practice interview",
         main_cls="call-shell",
     )
 
