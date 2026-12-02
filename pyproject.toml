@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "pipecat-ai[daily,deepgram,elevenlabs,openai,runner,silero]>=1.17.0,<2",
+    "aiohttp>=3.9.0",
     "fastapi>=0.115.0",
     "httpx>=0.27.0",
     "numpy>=1.26.0",
