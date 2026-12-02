@@ -32,9 +32,11 @@ open. To use an existing room, set `DAILY_ROOM_URL` and `DAILY_TOKEN`.
 
 ### Front end
 
-`frontend.py` is a minimal FastHTML app: consent page, one button, then the
-Daily call in an iframe. It creates the room and starts the bot in the same
-process.
+`frontend.py` is a minimal FastHTML app: a one-screen notice, one button, then a
+custom audio-only call screen with an orb, timer, mute and end. Daily renders no
+UI, and the call object is created with `videoSource: false`, so no camera is
+requested. It creates the room and starts the bot in the same process. Tapping
+Start is the consent; there is no checkbox.
 
 ```bash
 uv run frontend.py
@@ -42,8 +44,8 @@ uv run frontend.py
 ```
 
 Open `http://localhost:8000`. FastHTML creates the room, starts the worker, and
-shows the call. The page polls `/status` and switches to “Practice complete”
-when the bot ends the room.
+shows the call screen. The page polls `/status` and switches to “Practice
+complete” when the bot ends the room.
 
 Do not set `DAILY_ROOM_URL` when using this page: it is designed to create and
 delete a fresh room per session.

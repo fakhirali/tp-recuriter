@@ -237,6 +237,11 @@ async def run_bot(transport: BaseTransport, room_url: str) -> None:
     await runner.add_workers(worker)
     await runner.run()
 
+    # The tool path deletes the room before shutting down. If the candidate
+    # left first, clean up the room here.
+    if not ending:
+        await delete_daily_room(room_url)
+
 
 def setup_logging(room_url: str) -> None:
     """Write every session to its own log file, including Pipecat metrics."""

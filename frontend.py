@@ -1,6 +1,7 @@
 """A deliberately small FastHTML front end for the practice interview."""
 
 import asyncio
+import json
 import os
 import time
 import uuid
@@ -11,7 +12,7 @@ from fasthtml.common import *
 from loguru import logger
 from pipecat.transports.daily.transport import DailyParams, DailyTransport
 
-from bot import run_bot, setup_logging
+from bot import SESSION_SECONDS, run_bot, setup_logging
 
 load_dotenv()
 
@@ -21,10 +22,11 @@ SESSIONS: dict[str, dict] = {}
 
 STYLE = """
 :root { color-scheme: dark; }
+* { box-sizing: border-box; }
 body {
-  min-height: 100vh;
+  margin: 0; min-height: 100vh;
   background: radial-gradient(circle at 50% 0%, #1c2b55 0%, #0a0e1a 55%, #070910 100%);
-  color: #eef2ff;
+  color: #eef2ff; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
 }
 main.container { display: grid; place-items: center; min-height: 100vh; padding: 20px; }
 .card {
@@ -46,8 +48,6 @@ h1 { margin: 0 0 10px; font-size: 1.6rem; letter-spacing: -0.02em; }
 p { line-height: 1.55; color: #b9c3dd; margin: 10px 0; }
 .muted { font-size: 0.85rem; color: #7f8aa8; }
 form { margin-top: 22px; }
-label { display: flex; gap: 10px; align-items: flex-start; text-align: left; font-size: 0.85rem; color: #c8d2ea; margin-bottom: 18px; }
-input[type="checkbox"] { margin-top: 3px; accent-color: #6f8dff; }
 button, .button {
   display: inline-block; width: 100%; border: 0; border-radius: 14px;
   padding: 15px 20px; font-size: 1rem; font-weight: 650;
@@ -55,17 +55,63 @@ button, .button {
   cursor: pointer; text-decoration: none;
 }
 button:hover, .button:hover { filter: brightness(1.06); }
-.call {
-  width: 100%; height: 62vh; min-height: 360px; border: 0; border-radius: 20px;
-  background: #000; margin-top: 18px;
-}
-.status { margin-top: 16px; font-size: 0.9rem; color: #b9c3dd; min-height: 24px; }
 a { color: #9ec5ff; }
+
+/* call screen */
+.call-shell {
+  min-height: 100svh; display: flex; flex-direction: column;
+  padding: max(18px, env(safe-area-inset-top)) 18px max(18px, env(safe-area-inset-bottom));
+  overflow: hidden;
+}
+.topbar { display: flex; align-items: center; justify-content: space-between; }
+.timer {
+  font-variant-numeric: tabular-nums; font-size: 0.9rem; color: #c8d2ea;
+  background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.08);
+  border-radius: 999px; padding: 7px 12px;
+}
+.chip {
+  width: auto; padding: 8px 14px; font-size: 0.82rem; color: #dfe7ff;
+  background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.1);
+  border-radius: 999px;
+}
+.chip.muted { color: #ffb4b4; border-color: rgba(255,120,120,0.3); }
+.live { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.stage { flex: 1; display: grid; place-content: center; justify-items: center; text-align: center; gap: 6px; }
+.orb-wrap { position: relative; display: grid; place-items: center; width: 190px; height: 190px; margin-bottom: 14px; }
+.orb-wrap .orb { width: 132px; height: 132px; margin: 0; animation: breathe 3.2s ease-in-out infinite; }
+.ring {
+  position: absolute; inset: 0; border-radius: 50%;
+  border: 1px solid rgba(130,170,255,0.22);
+  animation: ring 3.2s ease-in-out infinite;
+}
+@keyframes ring {
+  0%, 100% { transform: scale(0.82); opacity: 0.3; }
+  50% { transform: scale(1); opacity: 0.8; }
+}
+.orb.maya, .orb.speaking { animation-duration: 1.1s; }
+.orb.you { background: radial-gradient(circle at 35% 30%, #d8ffe8, #57e3a2 42%, #1b9b74 70%, #0a3d32); box-shadow: 0 0 55px rgba(80, 230, 170, 0.55); }
+.orb.error { background: radial-gradient(circle at 35% 30%, #ffd4d4, #ff6b6b 45%, #8a1f2d 75%); box-shadow: 0 0 40px rgba(255, 100, 100, 0.4); animation: none; }
+.role { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.14em; color: #7f8aa8; margin: 0; }
+.status { min-height: 26px; font-size: 0.95rem; color: #c8d2ea; margin-top: 10px; }
+.controls { display: flex; justify-content: center; padding: 8px 0 4px; }
+.ghost {
+  width: auto; padding: 11px 18px; color: #c8d2ea; background: transparent;
+  border: 1px solid rgba(255,255,255,0.14); border-radius: 999px; font-size: 0.85rem;
+}
+.ghost:hover { background: rgba(255,255,255,0.06); }
+.sound {
+  position: fixed; left: 50%; bottom: 78px; transform: translateX(-50%);
+  width: auto; padding: 10px 16px; font-size: 0.85rem; border-radius: 999px;
+}
+.done { flex: 1; display: grid; place-content: center; justify-items: center; text-align: center; padding: 24px; }
+.done .orb { width: 92px; height: 92px; margin-bottom: 22px; }
+.done .button { width: min(320px, 100%); }
+[hidden] { display: none !important; }
 """
 
 
-def page(*content, title: str = "Practice interview"):
-    return Title(title), Style(STYLE), Main(*content, cls="container")
+def page(*content, title: str = "Practice interview", main_cls: str = "container"):
+    return Title(title), Style(STYLE), Main(*content, cls=main_cls)
 
 
 @rt
@@ -76,25 +122,24 @@ def index():
             H1("Practice interview"),
             P(
                 "A five-minute voice interview for an entry-level customer service role. "
-                "Maya asks a few questions, listens, and follows up. Feedback comes after the call."
+                "Maya asks a few questions, listens, and follows up."
             ),
-            P("Find a quiet spot and use headphones if you can.", cls="muted"),
+            P("No camera needed — just your voice. Find a quiet spot if you can.", cls="muted"),
+            P("Your browser will ask for microphone access when the call starts.", cls="muted"),
             Form(
-                Label(
-                    Input(type="checkbox", name="consent", id="consent", required=True),
-                    Span(
-                        "I understand that this practice call records my voice and sends it to "
-                        "Daily, Deepgram, ElevenLabs and OpenAI to run the interview. I will not "
-                        "share passwords or real personal details."
-                    ),
-                ),
                 Button("Start practice interview", type="submit"),
-                action=start.to(),
+                action=post.to(),
                 method="post",
             ),
             P(
-                "This is practice, not a real interview. Your accent is welcome; "
-                "the feedback is about being understood, not sounding native.",
+                "We record this practice call and send the audio to our AI providers to run "
+                "the interview and prepare feedback. We do not share it with employers. "
+                "By tapping Start, you agree to this. You can stop anytime.",
+                cls="muted",
+            ),
+            P(
+                "Your accent is welcome. We look at whether a listener can understand you, "
+                "not whether you sound native.",
                 cls="muted",
             ),
             cls="card",
@@ -155,11 +200,8 @@ async def create_daily_session() -> dict:
     }
 
 
-@rt
-async def start(consent: bool = False):
-    if not consent:
-        return Redirect(index.to())
-
+@rt("/start")
+async def post():
     session = await create_daily_session()
     session_id = uuid.uuid4().hex
 
@@ -177,50 +219,217 @@ async def start(consent: bool = False):
     return Redirect(call.to(session_id=session_id))
 
 
+CALL_JS = """
+const Daily = window.Daily || window.DailyIframe;
+const live = document.getElementById('live');
+const done = document.getElementById('done');
+const orb = document.getElementById('orb');
+const status = document.getElementById('status');
+const timer = document.getElementById('timer');
+const mute = document.getElementById('mute');
+const end = document.getElementById('end');
+const sound = document.getElementById('sound');
+const doneStatus = document.getElementById('done-status');
+
+let ended = false;
+let timerId = null;
+let remaining = SESSION_SECONDS;
+let audioEl = null;
+let call = null;
+
+function fmt(n) {
+  const m = Math.floor(n / 60);
+  const s = n % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+function setMode(mode, text) {
+  orb.className = 'orb' + (mode ? ' ' + mode : '');
+  status.textContent = text;
+}
+
+function showDone(message) {
+  if (ended) return;
+  ended = true;
+  if (timerId) clearInterval(timerId);
+  if (audioEl) audioEl.pause();
+  live.hidden = true;
+  done.hidden = false;
+  if (message) doneStatus.textContent = message;
+}
+
+function finish(message) {
+  showDone(message);
+  if (Daily && call) call.leave().catch(() => {});
+}
+
+function startTimer() {
+  if (timerId) return;
+  timer.textContent = fmt(remaining);
+  timerId = setInterval(() => {
+    remaining -= 1;
+    if (remaining <= 0) {
+      remaining = 0;
+      timer.textContent = '0:00';
+      clearInterval(timerId);
+      timerId = null;
+      setMode('listening', 'Wrapping up…');
+      return;
+    }
+    timer.textContent = fmt(remaining);
+  }, 1000);
+}
+
+if (!Daily) {
+  setMode('error', 'Could not load the call. Refresh and try again.');
+} else {
+  call = Daily.createCallObject({
+    audioSource: true,
+    videoSource: false,
+    subscribeToTracksAutomatically: true,
+    dailyConfig: { experimentalChromeVideoMuteLightOff: true },
+  });
+
+  call.on('joined-meeting', () => {
+    setMode('listening', 'Maya is joining…');
+    startTimer();
+  });
+
+  call.on('participant-joined', ({ participant }) => {
+    if (!participant.local) setMode('listening', 'Maya is here. Say hello.');
+  });
+
+  call.on('track-started', ({ participant, track, type }) => {
+    if (participant.local || type !== 'audio') return;
+    audioEl = new Audio();
+    audioEl.autoplay = true;
+    audioEl.playsInline = true;
+    audioEl.srcObject = new MediaStream([track]);
+    document.body.appendChild(audioEl);
+    audioEl.play().catch(() => { sound.hidden = false; });
+  });
+
+  call.on('track-stopped', ({ track }) => {
+    if (audioEl && audioEl.srcObject && audioEl.srcObject.getTracks().includes(track)) {
+      audioEl.pause();
+      audioEl.srcObject = null;
+      audioEl = null;
+    }
+  });
+
+  call.on('active-speaker-change', ({ activeSpeaker }) => {
+    if (ended) return;
+    const local = call.participants().local;
+    const id = activeSpeaker && activeSpeaker.peerId;
+    if (!id) setMode('listening', 'Listening…');
+    else if (local && id === local.session_id) setMode('you', 'You are speaking…');
+    else setMode('maya', 'Maya is speaking…');
+  });
+
+  call.on('participant-left', ({ participant }) => {
+    if (!participant.local) finish('Maya has finished the practice.');
+  });
+
+  call.on('left-meeting', () => showDone('The practice has ended.'));
+
+  call.on('camera-error', (event) => {
+    console.error(event);
+    setMode('error', 'We cannot hear you. Allow microphone access in your browser, then reload.');
+  });
+
+  call.on('error', (event) => {
+    console.error(event);
+    if (!ended) setMode('error', 'Connection problem. Check your microphone and try again.');
+  });
+
+  mute.addEventListener('click', () => {
+    if (!call) return;
+    const muted = call.localAudio();
+    call.setLocalAudio(!muted);
+    mute.textContent = !muted ? 'Unmute' : 'Mute';
+    mute.classList.toggle('muted', !muted);
+  });
+
+  end.addEventListener('click', () => finish('You ended the practice.'));
+
+  sound.addEventListener('click', () => {
+    if (audioEl) audioEl.play().catch(() => {});
+    sound.hidden = true;
+  });
+
+  window.addEventListener('pagehide', () => {
+    if (!ended) call.leave().catch(() => {});
+  });
+
+  call.join({ url: ROOM_URL, startVideoOff: true }).catch((event) => {
+    console.error(event);
+    setMode('error', 'Could not connect. Check your internet and microphone, then try again.');
+  });
+}
+
+async function pollStatus() {
+  if (ended) return;
+  try {
+    const response = await fetch(STATUS_URL);
+    const data = await response.json();
+    if (data.ended) showDone('Maya has finished the practice.');
+  } catch (error) {}
+}
+
+setInterval(pollStatus, 5000);
+"""
+
+
 @rt
 def call(session_id: str = ""):
     session = SESSIONS.get(session_id)
     if not session:
         return Redirect(index.to())
 
+    script = CALL_JS.replace(
+        "const Daily = window.Daily || window.DailyIframe;",
+        "const Daily = window.Daily || window.DailyIframe;\n"
+        f"const ROOM_URL = {json.dumps(session['candidate_url'])};\n"
+        f"const STATUS_URL = {json.dumps(status.to(session_id=session_id))};\n"
+        f"const SESSION_SECONDS = {SESSION_SECONDS};",
+    )
+
     return page(
+        Script(src="https://unpkg.com/@daily-co/daily-js"),
+        Div(
+            Div(
+                Div("5:00", id="timer", cls="timer", aria_label="Time remaining"),
+                Button("Mute", id="mute", cls="chip", type="button"),
+                cls="topbar",
+            ),
+            Div(
+                Div(Div(cls="orb", id="orb"), Div(cls="ring"), cls="orb-wrap"),
+                H1("Maya"),
+                P("AI interviewer", cls="role"),
+                P("Connecting…", id="status", cls="status", aria_live="polite"),
+                cls="stage",
+            ),
+            Div(
+                Button("End practice", id="end", cls="ghost", type="button"),
+                cls="controls",
+            ),
+            Button("Tap to hear Maya", id="sound", cls="sound", type="button", hidden=True),
+            cls="live",
+            id="live",
+        ),
         Div(
             Div(cls="orb"),
-            H1("Maya"),
-            P("The interview is in progress. Speak naturally and take your time."),
-            Iframe(
-                src=session["candidate_url"],
-                allow="camera; microphone; autoplay; fullscreen; display-capture",
-                allowfullscreen=True,
-                cls="call",
-                id="call",
-            ),
-            Div("Interview in progress…", cls="status", id="status"),
-            P(
-                A("Open the call in a new tab", href=session["candidate_url"], target="_blank"),
-                cls="muted",
-            ),
-            Script(
-                f"""
-                async function poll() {{
-                  try {{
-                    const response = await fetch('{status.to(session_id=session_id)}');
-                    const data = await response.json();
-                    if (data.ended) {{
-                      document.getElementById('call').style.display = 'none';
-                      document.getElementById('status').innerHTML =
-                        '<b>Practice complete.</b><br><a href="{index.to()}">Try again</a>';
-                      return;
-                    }}
-                  }} catch (error) {{}}
-                  setTimeout(poll, 3000);
-                }}
-                poll();
-                """
-            ),
-            cls="card",
+            H1("Practice complete"),
+            P("Nice work. Feedback is next.", cls="muted"),
+            P("Maya has finished the practice.", id="done-status", cls="status"),
+            A("Try again", href=index.to(), cls="button"),
+            cls="done",
+            id="done",
+            hidden=True,
         ),
+        Script(script),
         title="Maya — practice interview",
+        main_cls="call-shell",
     )
 
 
