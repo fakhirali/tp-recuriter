@@ -124,23 +124,15 @@ def index():
                 "A five-minute voice interview for an entry-level customer service role. "
                 "Maya asks a few questions, listens, and follows up."
             ),
-            P("No camera needed — just your voice. Find a quiet spot if you can.", cls="muted"),
-            P("Your browser will ask for microphone access when the call starts.", cls="muted"),
+            P("Find a quiet spot if you can.", cls="muted"),
+            P(
+                "Your browser will ask for microphone access when the call starts.",
+                cls="muted",
+            ),
             Form(
                 Button("Start practice interview", type="submit"),
                 action=post.to(),
                 method="post",
-            ),
-            P(
-                "We record this practice call and send the audio to our AI providers to run "
-                "the interview and prepare feedback. We do not share it with employers. "
-                "By tapping Start, you agree to this. You can stop anytime.",
-                cls="muted",
-            ),
-            P(
-                "Your accent is welcome. We look at whether a listener can understand you, "
-                "not whether you sound native.",
-                cls="muted",
             ),
             cls="card",
         )
@@ -416,7 +408,9 @@ def call(session_id: str = ""):
                 Button("End practice", id="end", cls="ghost", type="button"),
                 cls="controls",
             ),
-            Button("Tap to hear Maya", id="sound", cls="sound", type="button", hidden=True),
+            Button(
+                "Tap to hear Maya", id="sound", cls="sound", type="button", hidden=True
+            ),
             cls="live",
             id="live",
         ),
