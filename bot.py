@@ -7,8 +7,6 @@ STT, LLM and TTS are all Pipecat library components.
 
 import asyncio
 import os
-from datetime import datetime
-from pathlib import Path
 
 from dotenv import load_dotenv
 from loguru import logger
@@ -46,6 +44,7 @@ from backchannel import BackchannelFluxSTTService
 from costs import UsageObserver, log_call_cost
 from daily_room import delete_daily_room
 from observers import CallTranscriptObserver, TranscriptTimingObserver
+from session_log import LogSink, setup_session_logging, stop_session_logging
 from transcript import CallRecord
 
 load_dotenv()
@@ -230,27 +229,14 @@ async def run_bot(
     await delete_daily_room(room_url)
 
 
-def setup_logging(room_url: str) -> int:
-    """Write every session to its own log file, including Pipecat metrics.
-
-    Returns the sink id so the caller can detach it when the session ends.
-    """
-    logs = Path("logs")
-    logs.mkdir(exist_ok=True)
-    room = room_url.rstrip("/").rsplit("/", 1)[-1] or "session"
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    path = logs / f"{room}-{stamp}.log"
-    sink_id = logger.add(str(path), level="DEBUG", enqueue=True)
-    logger.info(f"Writing session logs to {path}")
-    return sink_id
+def setup_logging(room_url: str) -> LogSink:
+    """Write every session to its own log file, including Pipecat metrics."""
+    return setup_session_logging(room_url)
 
 
-def stop_logging(sink_id: int) -> None:
+def stop_logging(sink: LogSink | int | None) -> None:
     """Detach a session log sink; later sessions must not write into it."""
-    try:
-        logger.remove(sink_id)
-    except ValueError:
-        pass
+    stop_session_logging(sink)
 
 
 async def bot(runner_args: RunnerArguments) -> None:

@@ -16,8 +16,6 @@ Set `OPENAI_LIVE_MODEL` to pin another snapshot (the default is `gpt-live-1.1`).
 
 import asyncio
 import os
-from datetime import datetime
-from pathlib import Path
 
 from dotenv import load_dotenv
 from loguru import logger
@@ -42,6 +40,7 @@ from pipecat.workers.runner import WorkerRunner
 from costs import UsageObserver, log_call_cost
 from daily_room import delete_daily_room
 from observers import BotStoppedObserver, CandidateTranscriptObserver
+from session_log import LogSink, setup_session_logging
 from transcript import CallRecord
 
 load_dotenv(override=True)
@@ -262,16 +261,9 @@ async def run_bot(
         await delete_daily_room(room_url)
 
 
-def setup_logging(room_url: str) -> int:
+def setup_logging(room_url: str) -> LogSink:
     """Write every session to its own log file, including Pipecat metrics."""
-    logs = Path("logs")
-    logs.mkdir(exist_ok=True)
-    room = room_url.rstrip("/").rsplit("/", 1)[-1] or "session"
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    path = logs / f"{room}-live-{stamp}.log"
-    sink_id = logger.add(str(path), level="DEBUG", enqueue=True)
-    logger.info(f"Writing session logs to {path}")
-    return sink_id
+    return setup_session_logging(room_url, suffix="-live")
 
 
 async def bot(runner_args: RunnerArguments) -> None:

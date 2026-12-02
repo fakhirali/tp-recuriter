@@ -146,6 +146,25 @@ The estimate excludes free tiers, taxes and any provider minimums. Live voice
 minutes are treated as active for the whole call because the provider's standby
 signal is not exposed here.
 
+## Call viewer
+
+Every finished call is archived to `logs/calls/<session_id>.json` with its
+transcript, timing, scores, usage and cost. The private viewer is at:
+
+```
+/admin/calls/<ADMIN_TOKEN>
+```
+
+Set `ADMIN_TOKEN` to a long random value in `.env`; without it a temporary token
+is generated at startup and logged (so the URL changes on restart). The viewer
+is not linked from any candidate page, requires the token in the path, returns
+404 for a wrong token, and sends `noindex`. It lists every call with date, mode,
+room, duration and cost. Each call opens to its scores, cost breakdown, timing,
+usage, transcript, and the raw Pipecat log.
+
+The archive lives on disk, so it survives restarts. Set `CALL_ARCHIVE_DIR` to
+change the location.
+
 ## Recording
 
 Sessions use Daily cloud-audio-only recording. The session server enables it
@@ -176,6 +195,8 @@ call; a clean candidate WAV for scoring will come from the worker later.
 | `OPENAI_LIVE_STORE` | `true` keeps a 30-day stereo recording of the live session |
 | `SESSION_SECONDS` | Interview length, default 300 |
 | `END_GRACE_SECONDS` | Fallback wait if `end_interview` is not called, default 15 |
+| `ADMIN_TOKEN` | Private call-viewer token; URL is `/admin/calls/<token>` |
+| `CALL_ARCHIVE_DIR` | Finished-call archive, default `logs/calls` |
 
 ## Deployment
 
@@ -206,5 +227,4 @@ model. See `backchannel/README.md` and `THIRD_PARTY_NOTICES.md`.
 ## Not built yet
 
 - Accent fairness eval
-- Call log, timing and transcript viewer at a shareable URL
 - Per-session worker isolation beyond the single-process demo

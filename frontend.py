@@ -2,18 +2,22 @@
 
 import asyncio
 import os
+import secrets
 import time
 import uuid
+from datetime import datetime
 
 import httpx
 from dotenv import load_dotenv
 from fasthtml.common import *
 from loguru import logger
 from pipecat.transports.daily.transport import DailyParams, DailyTransport
+from starlette.responses import PlainTextResponse, Response
 
 from bot import SESSION_SECONDS, run_bot, setup_logging, stop_logging
 from bot_live import run_bot as run_live_bot
 from bot_live import setup_logging as setup_live_logging
+from call_store import load_call, load_calls, read_log, save_call
 from costs import log_call_cost
 from scoring import score_interview
 from transcript import CallRecord
@@ -24,6 +28,14 @@ app, rt = fast_app()
 
 SESSIONS: dict[str, dict] = {}
 RESULTS: dict[str, dict] = {}
+
+ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "").strip()
+if not ADMIN_TOKEN:
+    ADMIN_TOKEN = secrets.token_urlsafe(24)
+    logger.warning(
+        "ADMIN_TOKEN is unset; the call viewer is at "
+        f"/admin/calls/{ADMIN_TOKEN} and will change on restart"
+    )
 
 # Matches the Daily room expiry, so a call that never ends cannot hold memory.
 ROOM_TTL_SECONDS = 3600
@@ -140,6 +152,48 @@ a { color: #9ec5ff; }
 @media (max-width: 480px) { .score-grid { grid-template-columns: 1fr; } }
 [hidden] { display: none !important; }
 """
+
+ADMIN_STYLE = """
+main.admin {
+  display: block; min-height: 100vh; max-width: 1200px; margin: 0 auto;
+  padding: 34px min(5vw, 54px) 60px;
+}
+main.admin h1 { font-size: 1.9rem; margin-bottom: 6px; }
+main.admin h2 { font-size: 1.1rem; margin: 0 0 12px; letter-spacing: -0.01em; }
+main.admin h3 { font-size: 0.95rem; margin: 18px 0 8px; }
+.admin-nav { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 24px; font-size: 0.85rem; }
+.admin-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin: 20px 0 26px; }
+.admin-stat { padding: 16px; border-radius: 18px; background: rgba(17,24,44,0.82); border: 1px solid rgba(255,255,255,0.08); }
+.admin-stat strong { display: block; font-size: 1.45rem; color: #9ed8ff; letter-spacing: -0.02em; }
+.admin-stat span { font-size: 0.76rem; color: #7f8aa8; text-transform: uppercase; letter-spacing: 0.08em; }
+.table-wrap { overflow-x: auto; border-radius: 20px; border: 1px solid rgba(255,255,255,0.08); background: rgba(17,24,44,0.72); }
+table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+th, td { padding: 12px 14px; text-align: left; border-bottom: 1px solid rgba(255,255,255,0.07); vertical-align: top; }
+th { color: #7f8aa8; font-size: 0.7rem; font-weight: 650; text-transform: uppercase; letter-spacing: 0.09em; white-space: nowrap; }
+tbody tr:last-child td { border-bottom: 0; }
+tbody tr:hover td { background: rgba(255,255,255,0.035); }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.82rem; }
+.admin-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px; margin: 20px 0; }
+.panel { padding: 20px; border-radius: 20px; background: rgba(17,24,44,0.78); border: 1px solid rgba(255,255,255,0.08); }
+.panel dl { display: grid; grid-template-columns: minmax(120px, 0.8fr) 1.2fr; gap: 8px 14px; margin: 0; font-size: 0.86rem; }
+.panel dt { color: #7f8aa8; }
+.panel dd { margin: 0; color: #dfe7ff; overflow-wrap: anywhere; }
+.transcript { margin-top: 8px; }
+.turn { padding: 12px 0; border-top: 1px solid rgba(255,255,255,0.07); }
+.turn:first-child { border-top: 0; }
+.turn-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 4px; }
+.turn-who { font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; }
+.turn.candidate .turn-who { color: #9ed8ff; }
+.turn.interviewer .turn-who { color: #c3a6ff; }
+.turn-when { color: #6f7a96; font-size: 0.72rem; font-variant-numeric: tabular-nums; }
+.turn p { margin: 0; color: #dfe7ff; }
+.empty { padding: 42px 20px; text-align: center; }
+.admin-table-link { color: #9ec5ff; text-decoration: none; }
+.admin-table-link:hover { text-decoration: underline; }
+"""
+
+STYLE += ADMIN_STYLE
 
 
 def page(*content, title: str = "Practice interview", main_cls: str = "container"):
@@ -277,6 +331,11 @@ async def monitor_session(session_id: str, task: asyncio.Task) -> None:
             return
 
 
+def _log_file(session: dict) -> str | None:
+    path = getattr(session.get("log_sink"), "path", None)
+    return str(path) if path else None
+
+
 async def score_session(session_id: str, session: dict) -> None:
     """Score as soon as the call ends, not when the result page is opened."""
     record = session.get("record")
@@ -294,6 +353,7 @@ async def score_session(session_id: str, session: dict) -> None:
             session["cost"] = log_call_cost(
                 record, session.get("mode", "cascade"), session_id
             )
+            save_call(session_id, session, _log_file(session))
         finally:
             # Keep the per-call log open through scoring so it contains both
             # the transcript and the final CALL COST line.
@@ -319,6 +379,9 @@ def end_session(session_id: str, task: asyncio.Task) -> None:
         record.finish()
     RESULTS[session_id] = session
     if record:
+        # Make the call visible immediately; scoring replaces this archive
+        # with the scored and costed version when it finishes.
+        save_call(session_id, session, _log_file(session))
         session["scoring_task"] = asyncio.create_task(score_session(session_id, session))
     else:
         stop_logging(session["log_sink"])
@@ -535,6 +598,334 @@ async def status(session_id: str = ""):
         return {"ended": response.status_code == 404}
     except Exception:
         return {"ended": False}
+
+
+COST_LABELS = (
+    ("llm_usd", "Interviewer LLM"),
+    ("scoring_usd", "Scoring LLM"),
+    ("tts_usd", "ElevenLabs TTS"),
+    ("stt_usd", "Deepgram Flux"),
+    ("daily_usd", "Daily audio"),
+    ("recording_usd", "Daily recording"),
+    ("live_usd", "GPT-Live voice"),
+)
+
+
+def _admin_ok(token: str) -> bool:
+    if not ADMIN_TOKEN:
+        return False
+    try:
+        return secrets.compare_digest(token, ADMIN_TOKEN)
+    except TypeError:
+        return False
+
+
+def _admin_denied() -> Response:
+    return Response(
+        "Not found", status_code=404, headers={"X-Robots-Tag": "noindex, nofollow"}
+    )
+
+
+def _admin_page(*content, title: str = "Call log"):
+    return (
+        Meta(name="robots", content="noindex, nofollow"),
+        *page(*content, title=title, main_cls="admin"),
+    )
+
+
+def _fmt_money(value) -> str:
+    try:
+        return f"${float(value):.4f}"
+    except (TypeError, ValueError):
+        return "—"
+
+
+def _fmt_seconds(value) -> str:
+    try:
+        total = float(value)
+    except (TypeError, ValueError):
+        return "—"
+    if total < 60:
+        return f"{total:.0f}s"
+    return f"{int(total // 60)}m {int(total % 60):02d}s"
+
+
+def _fmt_when(value) -> str:
+    if not value:
+        return "—"
+    try:
+        return datetime.fromisoformat(value).astimezone().strftime("%Y-%m-%d %H:%M")
+    except ValueError:
+        return str(value)
+
+
+def _fmt_turn_time(call: dict, turn: dict) -> str:
+    try:
+        offset = max(
+            0.0, float(turn.get("at")) - float(call.get("started_at_epoch"))
+        )
+    except (TypeError, ValueError):
+        return ""
+    return f"{int(offset // 60)}:{int(offset % 60):02d}"
+
+
+def _timing_rows(metadata: dict) -> list:
+    rows = [
+        ("Call duration", _fmt_seconds(metadata.get("duration_seconds"))),
+        ("Candidate turns", metadata.get("candidate_turns", "—")),
+        ("Candidate words", metadata.get("candidate_words", "—")),
+        ("Candidate speech", _fmt_seconds(metadata.get("candidate_speech_seconds"))),
+        ("Words per minute", metadata.get("words_per_minute", "—")),
+        ("Timing source", metadata.get("timing_source", "—")),
+        ("Filler words", metadata.get("filler_count", "—")),
+        ("Fillers per minute", metadata.get("filler_rate_per_minute", "—")),
+        ("Long pauses", metadata.get("long_pause_count", "—")),
+        ("Longest pause", _fmt_seconds(metadata.get("longest_pause_seconds"))),
+    ]
+    return [part for label, value in rows for part in (Dt(label), Dd(str(value)))]
+
+
+def _usage_rows(call: dict) -> list:
+    usage = call.get("usage") or {}
+    scoring = call.get("scoring_usage") or {}
+    rows = [
+        ("Interviewer prompt tokens", usage.get("llm_prompt_tokens", 0)),
+        ("Interviewer completion tokens", usage.get("llm_completion_tokens", 0)),
+        ("Cached input tokens", usage.get("llm_cached_tokens", 0)),
+        ("Cache-write tokens", usage.get("llm_cache_write_tokens", 0)),
+        ("TTS characters", usage.get("tts_characters", 0)),
+        ("STT audio", _fmt_seconds(usage.get("stt_seconds"))),
+        ("Scoring prompt tokens", scoring.get("llm_prompt_tokens", 0)),
+        ("Scoring completion tokens", scoring.get("llm_completion_tokens", 0)),
+    ]
+    return [part for label, value in rows for part in (Dt(label), Dd(str(value)))]
+
+
+def _call_rows(calls: list[dict], token: str) -> list:
+    rows = []
+    for call in calls:
+        cost = call.get("cost") or {}
+        metadata = call.get("metadata") or {}
+        session_id = call.get("session_id", "")
+        rows.append(
+            Tr(
+                Td(
+                    A(
+                        _fmt_when(call.get("started_at")),
+                        href=f"/admin/calls/{token}/{session_id}",
+                        cls="admin-table-link",
+                    )
+                ),
+                Td(call.get("mode", "—")),
+                Td(call.get("room_name") or "—"),
+                Td(_fmt_seconds(call.get("duration_seconds")), cls="num"),
+                Td(str(metadata.get("candidate_turns", "—")), cls="num"),
+                Td(str(metadata.get("candidate_words", "—")), cls="num"),
+                Td(_fmt_money(cost.get("total_usd")), cls="num"),
+            )
+        )
+    return rows
+
+
+@rt("/admin/calls/{token}")
+def admin_calls(token: str):
+    if not _admin_ok(token):
+        return _admin_denied()
+
+    calls = load_calls()
+    total_cost = sum(
+        float((call.get("cost") or {}).get("total_usd") or 0) for call in calls
+    )
+    total_seconds = sum(float(call.get("duration_seconds") or 0) for call in calls)
+
+    return _admin_page(
+        Div(
+            A("← Practice app", href="/"),
+            Span("Admin", cls="muted"),
+            cls="admin-nav",
+        ),
+        H1("Call log"),
+        P("Every finished practice call, newest first.", cls="muted"),
+        Div(
+            Div(Strong(str(len(calls))), Span("calls"), cls="admin-stat"),
+            Div(Strong(_fmt_seconds(total_seconds)), Span("total time"), cls="admin-stat"),
+            Div(Strong(_fmt_money(total_cost)), Span("estimated cost"), cls="admin-stat"),
+            Div(
+                Strong(_fmt_money(total_cost / len(calls) if calls else 0)),
+                Span("average call"),
+                cls="admin-stat",
+            ),
+            cls="admin-stats",
+        ),
+        Div(
+            Table(
+                Thead(
+                    Tr(
+                        Th("Started"),
+                        Th("Mode"),
+                        Th("Room"),
+                        Th("Duration", cls="num"),
+                        Th("Turns", cls="num"),
+                        Th("Words", cls="num"),
+                        Th("Cost", cls="num"),
+                    )
+                ),
+                Tbody(*_call_rows(calls, token)),
+            )
+            if calls
+            else Div(P("No finished calls yet."), cls="empty"),
+            cls="table-wrap",
+        ),
+        title="Call log",
+    )
+
+
+@rt("/admin/calls/{token}/{session_id}")
+def admin_call(token: str, session_id: str):
+    if not _admin_ok(token):
+        return _admin_denied()
+
+    call = load_call(session_id)
+    if call is None:
+        return _admin_denied()
+
+    metadata = call.get("metadata") or {}
+    cost = call.get("cost") or {}
+    feedback = call.get("feedback")
+
+    transcript = [
+        Div(
+            Div(
+                Span(
+                    "Chris" if turn.get("role") == "interviewer" else "Candidate",
+                    cls="turn-who",
+                ),
+                Span(_fmt_turn_time(call, turn), cls="turn-when"),
+                cls="turn-head",
+            ),
+            P(turn.get("text", "")),
+            cls=f"turn {turn.get('role', '')}",
+        )
+        for turn in call.get("turns") or []
+    ]
+
+    cost_rows = [
+        Tr(Td(label), Td(_fmt_money(cost.get(key)), cls="num"))
+        for key, label in COST_LABELS
+        if cost.get(key) is not None
+    ]
+    if cost:
+        cost_rows.append(
+            Tr(
+                Td(Strong("Total")),
+                Td(Strong(_fmt_money(cost.get("total_usd"))), cls="num"),
+            )
+        )
+
+    return _admin_page(
+        Div(
+            A("← All calls", href=f"/admin/calls/{token}"),
+            A("Practice app", href="/"),
+            cls="admin-nav",
+        ),
+        H1("Call detail"),
+        P(
+            f"{_fmt_when(call.get('started_at'))} · {call.get('mode', '—')} · "
+            f"room {call.get('room_name') or '—'} · {call.get('session_id', '')}",
+            cls="muted mono",
+        ),
+        Div(
+            Div(
+                Strong(_fmt_seconds(call.get("duration_seconds"))),
+                Span("duration"),
+                cls="admin-stat",
+            ),
+            Div(
+                Strong(str(metadata.get("candidate_words", "—"))),
+                Span("candidate words"),
+                cls="admin-stat",
+            ),
+            Div(
+                Strong(str(metadata.get("words_per_minute", "—"))),
+                Span("words / minute"),
+                cls="admin-stat",
+            ),
+            Div(
+                Strong(_fmt_money(cost.get("total_usd"))),
+                Span("estimated cost"),
+                cls="admin-stat",
+            ),
+            cls="admin-stats",
+        ),
+        Div(
+            Div(
+                H2("Scores"),
+                feedback_view(feedback)
+                if feedback
+                else P("Scoring did not finish for this call.", cls="muted"),
+                cls="panel",
+            ),
+            Div(
+                H2("Cost"),
+                Table(Tbody(*cost_rows))
+                if cost_rows
+                else P("Cost was not recorded for this call.", cls="muted"),
+                cls="panel",
+            ),
+            cls="admin-grid",
+        ),
+        Div(
+            Div(H2("Timing"), Dl(*_timing_rows(metadata)), cls="panel"),
+            Div(H2("Usage"), Dl(*_usage_rows(call)), cls="panel"),
+            cls="admin-grid",
+        ),
+        Div(
+            H2("Transcript"),
+            Div(*transcript, cls="transcript")
+            if transcript
+            else P("No transcript was recorded.", cls="muted"),
+            cls="panel",
+        ),
+        Div(
+            H2("Raw log"),
+            P(
+                "The full Pipecat session log, including per-turn latency and "
+                "service metrics.",
+                cls="muted",
+            ),
+            A(
+                "Open raw session log →",
+                href=f"/admin/calls/{token}/{session_id}/log",
+                target="_blank",
+                rel="noreferrer",
+            )
+            if call.get("log_file")
+            else P("No log file was archived.", cls="muted"),
+            cls="panel",
+        ),
+        title="Call detail",
+    )
+
+
+@rt("/admin/calls/{token}/{session_id}/log")
+def admin_call_log(token: str, session_id: str):
+    if not _admin_ok(token):
+        return _admin_denied()
+
+    call = load_call(session_id)
+    if call is None:
+        return _admin_denied()
+
+    text = read_log(call)
+    if text is None:
+        return PlainTextResponse(
+            "No log file was archived for this call.",
+            status_code=404,
+            headers={"X-Robots-Tag": "noindex, nofollow"},
+        )
+    return PlainTextResponse(
+        text, headers={"X-Robots-Tag": "noindex, nofollow"}
+    )
 
 
 serve(port=8000, reload=False)
