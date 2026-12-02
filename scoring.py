@@ -129,6 +129,15 @@ async def score_interview(record: CallRecord) -> dict:
         feedback = completion.choices[0].message.parsed
         if feedback is None:
             return _fallback("We could not produce reliable scores for this call.")
+        if usage := completion.usage:
+            details = getattr(usage, "prompt_tokens_details", None)
+            record.scoring.add_llm(
+                prompt_tokens=usage.prompt_tokens,
+                completion_tokens=usage.completion_tokens,
+                cached_tokens=(getattr(details, "cached_tokens", 0) or 0)
+                if details
+                else 0,
+            )
         return _to_dict(feedback)
     except Exception as error:
         logger.opt(exception=error).warning("Interview scoring failed")

@@ -14,6 +14,7 @@ from pipecat.transports.daily.transport import DailyParams, DailyTransport
 from bot import SESSION_SECONDS, run_bot, setup_logging, stop_logging
 from bot_live import run_bot as run_live_bot
 from bot_live import setup_logging as setup_live_logging
+from costs import log_call_cost
 from scoring import score_interview
 from transcript import CallRecord
 
@@ -280,10 +281,23 @@ async def score_session(session_id: str, session: dict) -> None:
     """Score as soon as the call ends, not when the result page is opened."""
     record = session.get("record")
     if record is None:
+        stop_logging(session["log_sink"])
         return
     record.finish()
-    session["feedback"] = await score_interview(record)
-    logger.info(f"Scored UI session {session_id}")
+    try:
+        session["feedback"] = await score_interview(record)
+        logger.info(f"Scored UI session {session_id}")
+    finally:
+        # Include the scorer's tokens in the call's final cost. This runs even
+        # if scoring fails, so a broken scorer cannot hide the call's cost.
+        try:
+            session["cost"] = log_call_cost(
+                record, session.get("mode", "cascade"), session_id
+            )
+        finally:
+            # Keep the per-call log open through scoring so it contains both
+            # the transcript and the final CALL COST line.
+            stop_logging(session["log_sink"])
 
 
 def end_session(session_id: str, task: asyncio.Task) -> None:
@@ -304,9 +318,11 @@ def end_session(session_id: str, task: asyncio.Task) -> None:
     if record:
         record.finish()
     RESULTS[session_id] = session
-    session["scoring_task"] = asyncio.create_task(score_session(session_id, session))
+    if record:
+        session["scoring_task"] = asyncio.create_task(score_session(session_id, session))
+    else:
+        stop_logging(session["log_sink"])
 
-    stop_logging(session["log_sink"])
     logger.info(f"Ended UI session {session_id}")
 
 

@@ -17,10 +17,37 @@ class Turn:
 
 
 @dataclass
+class Usage:
+    """Billable units for one part of a call."""
+
+    llm_prompt_tokens: int = 0
+    llm_completion_tokens: int = 0
+    llm_cached_tokens: int = 0
+    llm_cache_write_tokens: int = 0
+    tts_characters: int = 0
+    stt_seconds: float = 0.0
+
+    def add_llm(
+        self,
+        prompt_tokens: int = 0,
+        completion_tokens: int = 0,
+        cached_tokens: int = 0,
+        cache_write_tokens: int = 0,
+    ) -> None:
+        self.llm_prompt_tokens += max(0, int(prompt_tokens or 0))
+        self.llm_completion_tokens += max(0, int(completion_tokens or 0))
+        self.llm_cached_tokens += max(0, int(cached_tokens or 0))
+        self.llm_cache_write_tokens += max(0, int(cache_write_tokens or 0))
+
+
+@dataclass
 class CallRecord:
     started_at: float = field(default_factory=time.time)
     ended_at: float | None = None
     turns: list[Turn] = field(default_factory=list)
+    usage: Usage = field(default_factory=Usage)
+    scoring: Usage = field(default_factory=Usage)
+    cost: dict = field(default_factory=dict)
 
     def _clean(self, text: str) -> str:
         return " ".join(TURN_MARKERS.sub(" ", text).split())

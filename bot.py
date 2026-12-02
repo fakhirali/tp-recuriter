@@ -43,6 +43,7 @@ from pipecat.turns.user_turn_strategies import (
 from pipecat.workers.runner import WorkerRunner
 
 from backchannel import BackchannelFluxSTTService
+from costs import UsageObserver, log_call_cost
 from daily_room import delete_daily_room
 from observers import CallTranscriptObserver, TranscriptTimingObserver
 from transcript import CallRecord
@@ -167,6 +168,7 @@ async def run_bot(
             latency,
             TranscriptTimingObserver(),
             CallTranscriptObserver(record),
+            UsageObserver(record),
         ],
     )
 
@@ -268,7 +270,11 @@ async def bot(runner_args: RunnerArguments) -> None:
         case _:
             raise ValueError(f"Unsupported runner arguments: {type(runner_args)}")
 
-    await run_bot(transport, runner_args.room_url)
+    record = CallRecord()
+    await run_bot(transport, runner_args.room_url, record)
+    # The UI scores and costs the call itself. Direct CLI runs log the
+    # interview cost here.
+    log_call_cost(record, "cascade")
 
 
 if __name__ == "__main__":

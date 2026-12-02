@@ -118,6 +118,34 @@ tips with exact quotes. Clarity means how easily a listener understood the
 candidate; accent is not scored. Scoring starts as soon as the bot session
 ends; the result page reads the cached result, or waits for it with HTMX.
 
+## Call cost
+
+Each finished call gets a cost estimate from the units Pipecat already reports:
+interviewer LLM tokens, scoring tokens, ElevenLabs characters, Deepgram audio
+seconds, Daily participant-minutes, Daily audio-only recording and, on `/live`,
+GPT-Live voice minutes. The breakdown is written to the session log as one
+`CALL COST` line and appended to `logs/costs.jsonl` (override with
+`COST_LOG_PATH`).
+
+Prices are USD list prices from `.env.example` and can be overridden per call:
+
+| Variable | Default | Unit |
+|---|---|---|
+| `LLM_INPUT_PER_MTOK` | 0.10 | per 1M input tokens |
+| `LLM_CACHED_INPUT_PER_MTOK` | 0.01 | per 1M cached input tokens |
+| `LLM_CACHE_WRITE_PER_MTOK` | 0.125 | per 1M cache-write tokens |
+| `LLM_OUTPUT_PER_MTOK` | 0.50 | per 1M output tokens |
+| `TTS_PER_1K_CHARS` | 0.05 | per 1,000 characters |
+| `STT_PER_MINUTE` | 0.0065 | per minute |
+| `DAILY_AUDIO_PER_PARTICIPANT_MINUTE` | 0.00099 | per participant-minute |
+| `DAILY_PARTICIPANTS` | 2 | candidate + bot |
+| `RECORDING_PER_MINUTE` | 0.005 | audio-only recording |
+| `LIVE_ACTIVE_PER_MINUTE` | 0.05 | GPT-Live active minute |
+
+The estimate excludes free tiers, taxes and any provider minimums. Live voice
+minutes are treated as active for the whole call because the provider's standby
+signal is not exposed here.
+
 ## Recording
 
 Sessions use Daily cloud-audio-only recording. The session server enables it
@@ -178,6 +206,5 @@ model. See `backchannel/README.md` and `THIRD_PARTY_NOTICES.md`.
 ## Not built yet
 
 - Accent fairness eval
-- Per-session cost logging
 - Call log, timing and transcript viewer at a shareable URL
 - Per-session worker isolation beyond the single-process demo

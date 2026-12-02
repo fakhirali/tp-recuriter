@@ -39,6 +39,7 @@ from pipecat.transports.base_transport import BaseTransport
 from pipecat.transports.daily.transport import DailyParams, DailyTransport
 from pipecat.workers.runner import WorkerRunner
 
+from costs import UsageObserver, log_call_cost
 from daily_room import delete_daily_room
 from observers import BotStoppedObserver, CandidateTranscriptObserver
 from transcript import CallRecord
@@ -164,6 +165,7 @@ async def run_bot(
             latency,
             speech,
             CandidateTranscriptObserver(record),
+            UsageObserver(record),
             bot_stopped,
         ],
     )
@@ -289,7 +291,9 @@ async def bot(runner_args: RunnerArguments) -> None:
         case _:
             raise ValueError(f"Unsupported runner arguments: {type(runner_args)}")
 
-    await run_bot(transport, runner_args.room_url)
+    record = CallRecord()
+    await run_bot(transport, runner_args.room_url, record)
+    log_call_cost(record, "live")
 
 
 if __name__ == "__main__":
