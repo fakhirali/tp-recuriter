@@ -350,7 +350,10 @@ if (!Daily) {
     mute.classList.toggle('muted', !muted);
   });
 
-  end.addEventListener('click', () => finish('You ended the practice.'));
+  end.addEventListener('click', () => {
+    if (!window.confirm('End this practice?')) return;
+    finish('You ended the practice.');
+  });
 
   sound.addEventListener('click', () => {
     if (audioEl) audioEl.play().catch(() => {});
