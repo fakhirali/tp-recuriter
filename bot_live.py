@@ -16,10 +16,12 @@ Set `OPENAI_LIVE_MODEL` to pin another snapshot (the default is `gpt-live-1.1`).
 
 import asyncio
 import os
+import time
 
 from dotenv import load_dotenv
 from loguru import logger
 from pipecat.adapters.llm.schemas.direct_function import tool_options
+from pipecat.evals.transport import EvalTransportParams
 from pipecat.frames.frames import LLMRunFrame
 from pipecat.observers.bot_speech_observer import BotSpeechObserver
 from pipecat.observers.loggers.metrics_log_observer import MetricsLogObserver
@@ -28,13 +30,14 @@ from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.aggregators.llm_response_universal import LLMContextAggregatorPair
-from pipecat.runner.types import DailyRunnerArguments, RunnerArguments
+from pipecat.runner.types import RunnerArguments
+from pipecat.runner.utils import create_transport
 from pipecat.services.llm_service import FunctionCallParams
 from pipecat.services.openai.live import events as live_events
 from pipecat.services.openai.live.llm import OpenAILiveLLMService
 from pipecat.services.openai.responses.llm import OpenAIResponsesLLMService
 from pipecat.transports.base_transport import BaseTransport
-from pipecat.transports.daily.transport import DailyParams, DailyTransport
+from pipecat.transports.daily.transport import DailyParams
 from pipecat.workers.runner import WorkerRunner
 
 from costs import UsageObserver, log_call_cost
@@ -49,20 +52,34 @@ load_dotenv(override=True)
 SYSTEM_INSTRUCTION = """You are Chris, a warm interviewer for an entry-level customer service role.
 The candidate is on a phone, may be nervous, and may speak English with an accent. Accent is not a problem.
 
-Run a five-minute practice interview:
+Run a practice interview. The five-minute timer is a maximum, not a target.
 - Greet the candidate in one short sentence and ask the first question.
-- Ask one question at a time. Cover: tell me about yourself; why this role; a time you helped an upset customer; how you would handle an angry customer. Ask one short follow-up if an answer is thin.
+- Ask one question at a time. Cover all four core questions: tell me about yourself; why this role; a time you helped an upset customer; how you would handle an angry customer. Ask one short follow-up if an answer is thin.
 - Keep every reply to one or two short spoken sentences. No lists, bullets, emojis, or stage directions.
 - Never talk over the candidate. If interrupted, stop and respond to what they actually said.
 - Do not score, correct, or give feedback during the interview. Feedback comes after the call.
 - If the candidate is quiet, wait. Do not fill every pause.
-- At about five minutes, thank them, say the practice interview is complete, and say goodbye. Do not ask another question.
-- You handle the conversation. The backend has a tool that ends the call. After you say your final goodbye, you must ask the backend to end the call. That is the only time you use the backend.
+- Once you have asked all four core questions AND at least 1.5 minutes have passed, thank the candidate, say the practice interview is complete, say goodbye, and ask the backend to end the call in the same turn. Do not wait for the candidate to say goodbye.
+- Never end before both conditions are true. If the candidate seems finished but you have not asked all four core questions, ask the next one. If 1.5 minutes have not passed, keep the interview going.
+- If the five-minute timer fires, wrap up then even if some questions are still unanswered.
+- Every goodbye must ask the backend to end the call in the same response. Never use the backend at the start, mid-answer, or when the candidate is only pausing.
 
 Your replies are spoken aloud, so write only words that should be said."""
 
 SESSION_SECONDS = int(os.getenv("SESSION_SECONDS", "300"))
+MIN_INTERVIEW_SECONDS = int(os.getenv("MIN_INTERVIEW_SECONDS", "90"))
 END_GRACE_SECONDS = int(os.getenv("END_GRACE_SECONDS", "15"))
+
+TRANSPORT_PARAMS = {
+    "daily": lambda: DailyParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+    ),
+    "eval": lambda: EvalTransportParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+    ),
+}
 
 
 def _store_enabled() -> bool:
@@ -74,6 +91,7 @@ async def run_bot(
     transport: BaseTransport, room_url: str, record: CallRecord | None = None
 ) -> None:
     record = record or CallRecord()
+    started_at = time.monotonic()
     end_requested = asyncio.Event()
     bot_stopped = BotStoppedObserver()
 
@@ -85,6 +103,19 @@ async def run_bot(
         said a short goodbye.
         """
         logger.info("end_interview called")
+        elapsed = time.monotonic() - started_at
+        if elapsed < MIN_INTERVIEW_SECONDS:
+            logger.warning(
+                f"end_interview rejected at {elapsed:.1f}s; "
+                f"the interview needs at least {MIN_INTERVIEW_SECONDS}s"
+            )
+            await params.result_callback(
+                {
+                    "error": "The interview needs at least 1.5 minutes and all four "
+                    "core questions before it can end."
+                }
+            )
+            return
         await params.result_callback(None)
         end_requested.set()
 
@@ -178,11 +209,12 @@ async def run_bot(
         await end_requested.wait()
 
         # The tool can run before the farewell has been spoken, or alongside
-        # it. Wait for the bot to finish the sentence before closing the room.
+        # it. Give TTS a moment to start, then wait for the goodbye to finish.
+        await asyncio.sleep(0.8)
         try:
-            await asyncio.wait_for(bot_stopped.stopped.wait(), timeout=10)
+            await asyncio.wait_for(bot_stopped.stopped.wait(), timeout=8)
         except TimeoutError:
-            logger.warning("Goodbye did not finish within 10s; ending anyway")
+            logger.warning("Goodbye did not finish within 8s; ending anyway")
 
         await asyncio.sleep(1)
         ending = True
@@ -255,9 +287,12 @@ async def run_bot(
     runner = WorkerRunner(handle_sigint=False)
     await runner.add_workers(worker)
     await runner.run()
+    for task in (end_task, finish_task):
+        if task and not task.done():
+            task.cancel()
     record.finish()
 
-    if not ending:
+    if room_url and not ending:
         await delete_daily_room(room_url)
 
 
@@ -267,25 +302,17 @@ def setup_logging(room_url: str) -> LogSink:
 
 
 async def bot(runner_args: RunnerArguments) -> None:
-    match runner_args:
-        case DailyRunnerArguments():
-            setup_logging(runner_args.room_url)
-            logger.info(f"Daily room: {runner_args.room_url}")
-            transport = DailyTransport(
-                runner_args.room_url,
-                runner_args.token,
-                "Chris",
-                params=DailyParams(
-                    audio_in_enabled=True,
-                    audio_out_enabled=True,
-                ),
-            )
-        case _:
-            raise ValueError(f"Unsupported runner arguments: {type(runner_args)}")
+    room_url = getattr(runner_args, "room_url", None)
+    if room_url:
+        setup_logging(room_url)
+        logger.info(f"Daily room: {room_url}")
 
+    transport = await create_transport(runner_args, TRANSPORT_PARAMS)
     record = CallRecord()
-    await run_bot(transport, runner_args.room_url, record)
-    log_call_cost(record, "live")
+    await run_bot(transport, room_url, record)
+
+    if room_url:
+        log_call_cost(record, "live")
 
 
 if __name__ == "__main__":

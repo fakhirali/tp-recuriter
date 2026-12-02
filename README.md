@@ -72,12 +72,14 @@ cascaded pipeline; the call screen is the same.
 Each spoken turn is written to the session log as `[candidate] ...` or
 `[chris] ...`, one line per turn, alongside the Pipecat metrics.
 
-The live bot ends the call the same way as `bot.py`: at five minutes it asks for
-a goodbye, and the model hands off to its Responses backend, which calls
-`end_interview`. The bot waits for the farewell to finish, then deletes the
-Daily room so the candidate is disconnected too. If the tool is never called,
-`END_GRACE_SECONDS` ends the call anyway. `OPENAI_LIVE_BACKEND_MODEL` picks the
-backend that runs the tool, default `gpt-6-luna`.
+The live bot ends the call the same way as `bot.py`: once all four core
+questions are covered and at least 1.5 minutes have passed, it says goodbye and
+the model hands off to its Responses backend, which calls `end_interview`. The
+bot waits for the farewell to finish, then deletes the Daily room so the
+candidate is disconnected too. The five-minute timer is the hard maximum; if
+the tool is never called, `END_GRACE_SECONDS` ends the call anyway.
+`OPENAI_LIVE_BACKEND_MODEL` picks the backend that runs the tool, default
+`gpt-6-luna`.
 
 The Pipecat init skill is a local development aid, not a runtime dependency, and
 is git-ignored. Reinstall it with:
@@ -100,14 +102,18 @@ Daily input -> Flux STT (+ backchannel gate) -> user aggregator
   until it decides whether the candidate is backchanneling or taking the floor.
   Backchannels never reach the LLM context.
 - Interruptions, barge-in, context truncation and resampling are Pipecat
-  components. The only custom logic is the interview prompt, the 5-minute
-  timer, and ending the call.
-- The interviewer has an `end_interview` tool. It says a short goodbye, calls
+  components. The only custom logic is the interview prompt, the 1.5-minute
+  minimum, the 5-minute maximum and ending the call.
+- The interviewer has an `end_interview` tool. Once all four core questions are
+  covered and at least 1.5 minutes have passed, it says a short goodbye, calls
   the tool in the same turn, and the tool waits for the farewell to finish
   before deleting the Daily room. That ends the call for the candidate too, not
-  just the bot.
-- At five minutes the timer prompts Chris to wrap up and call the tool. If he
-  does not, a fallback ends the call after `END_GRACE_SECONDS`.
+  just the bot. The tool is server-gated: before 1.5 minutes it returns an
+  error instead of ending the call, so a premature or injected tool call
+  cannot cut the interview short.
+- At five minutes the timer prompts Chris to wrap up and call the tool, even if
+  some questions are unanswered. If he does not, a fallback ends the call after
+  `END_GRACE_SECONDS`.
 
 ## Feedback
 
@@ -167,22 +173,23 @@ change the location.
 
 ## Evals
 
-The first Pipecat Eval is `evals/interview_smoke.yaml`. It runs a real audio
-conversation: ElevenLabs voices the candidate, the app's Flux STT transcribes
-it, and the agent's spoken reply is transcribed by Deepgram and judged by
-OpenAI. It checks the greeting, the first question, and the handoff after the
-candidate introduces themselves.
+The eval suite covers the greeting, long pauses, barge-in, backchannels,
+prompt injection, accents and 10 dB noise. It runs a real audio conversation:
+ElevenLabs voices the candidate, the app's Flux STT transcribes it, and the
+agent's spoken reply is transcribed by Deepgram and judged by OpenAI.
 
 ```bash
 uv run bot.py
 # in another terminal
-./evals/run.sh run evals/interview_smoke.yaml -v
+./evals/run.sh run evals/turn_taking.yaml evals/injection.yaml evals/acoustics.yaml
 ```
 
 The script uses `python -m pipecat.evals` so the repo root is importable for
 the scenario's `eval_support.*` factories. Each run is recorded by default to
 `recordings/evals/<timestamp>/`, with its logs in `logs/evals/<timestamp>/`.
-See `evals/README.md` for details.
+The same suite runs against the GPT-Live bot with
+`--bot-url ws://localhost:7861/ws`; see `evals/README.md` for the comparison
+commands.
 
 ## Recording
 
@@ -212,12 +219,13 @@ call; a clean candidate WAV for scoring will come from the worker later.
 | `OPENAI_LIVE_MODEL` / `OPENAI_LIVE_VOICE` | GPT-Live interviewer, default `gpt-live-1.1` and `meridian` |
 | `OPENAI_LIVE_BACKEND_MODEL` | Responses backend that runs `end_interview`, default `gpt-6-luna` |
 | `OPENAI_LIVE_STORE` | `true` keeps a 30-day stereo recording of the live session |
-| `SESSION_SECONDS` | Interview length, default 300 |
+| `SESSION_SECONDS` | Hard maximum interview length, default 300 |
+| `MIN_INTERVIEW_SECONDS` | Minimum before the agent may end, default 90 |
 | `END_GRACE_SECONDS` | Fallback wait if `end_interview` is not called, default 15 |
 | `ADMIN_TOKEN` | Private call-viewer token; URL is `/admin/calls/<token>` |
 | `CALL_ARCHIVE_DIR` | Finished-call archive, default `logs/calls` |
 | `EVAL_JUDGE_MODEL` | Pipecat Evals judge, default `gpt-6-luna` |
-| `EVAL_CANDIDATE_VOICE_ID` | Eval caller voice; defaults to `ELEVENLABS_VOICE_ID` |
+| `EVAL_CANDIDATE_VOICE_ID` | Eval caller voice; defaults to Sarah (US female) |
 
 ## Deployment
 

@@ -6,6 +6,7 @@ user:
   modality: audio
   speech:
     factory: eval_support.voice
+    voice: EXAVITQu4vr4xnSDxMaL
     sample_rate: 16000
 
 judge:

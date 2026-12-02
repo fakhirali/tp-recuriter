@@ -1,0 +1,82 @@
+name: turn_taking
+
+user:
+  modality: audio
+  speech:
+    factory: eval_support.voice
+    voice: EXAVITQu4vr4xnSDxMaL
+    sample_rate: 16000
+
+judge:
+  modality: audio
+  transcription:
+    factory: eval_support.transcriber
+  eval:
+    factory: eval_support.judge
+    model: gpt-6-luna
+
+scenarios:
+  - name: long_pause
+    turns:
+      - expect:
+          - event: response
+            eval: "the interviewer greets the candidate and asks an interview question"
+            within_ms: 20000
+
+      - user:
+          - "I worked at a call center for"
+          - pause_ms: 6000
+          - "two years, handling billing questions."
+        expect:
+          - event: llm_marker
+            marker: incomplete
+          - event: response
+            absent: true
+            within_ms: 7000
+          - event: response
+            eval: "responds to the completed answer with a relevant follow-up question"
+            within_ms: 20000
+
+  - name: barge_in
+    turns:
+      - expect:
+          - event: response
+            eval: "the interviewer greets the candidate and asks an interview question"
+            within_ms: 20000
+
+      - user: "Tell me about a time you helped an upset customer."
+        expect:
+          - event: llm_started
+          - event: bot_started_speaking
+
+      - user: "Sorry, wait. Can you repeat the question?"
+        send_after:
+          event: bot_started_speaking
+          delay_ms: 600
+        expect:
+          - event: bot_interrupted
+          - event: response
+            eval: "stops the previous answer and repeats or clarifies the interview question"
+            within_ms: 20000
+
+  - name: backchannel
+    turns:
+      - expect:
+          - event: response
+            eval: "the interviewer greets the candidate and asks an interview question"
+            within_ms: 20000
+
+      - user: "Tell me about a time you helped an upset customer."
+        expect:
+          - event: llm_started
+          - event: bot_started_speaking
+
+      - user: "mm-hmm"
+        send_after:
+          event: bot_started_speaking
+          delay_ms: 700
+        expect:
+          - event: user_backchannel
+          - event: bot_interrupted
+            absent: true
+            within_ms: 1500

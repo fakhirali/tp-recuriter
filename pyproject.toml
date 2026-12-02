@@ -23,6 +23,7 @@ dev = [
     "pyright>=1.1.404,<2",
     "ruff>=0.12.11,<1",
     "pipecat-ai[cli]>=1.17.0,<2",
+    "edge-tts>=7",
 ]
 
 [tool.ruff]

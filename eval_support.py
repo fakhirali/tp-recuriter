@@ -16,6 +16,10 @@ from pipecat.services.openai.llm import OpenAILLMService
 
 _http_session: aiohttp.ClientSession | None = None
 
+# Sarah, a US female voice, distinct from Chris. Override with
+# EVAL_CANDIDATE_VOICE_ID or a scenario's `user.speech.voice`.
+DEFAULT_EVAL_VOICE_ID = "EXAVITQu4vr4xnSDxMaL"
+
 
 def _close_http() -> None:
     """Close the shared session cleanly when the eval process exits."""
@@ -54,7 +58,7 @@ def voice(config: dict):
     voice_id = (
         config.get("voice")
         or os.getenv("EVAL_CANDIDATE_VOICE_ID")
-        or os.environ["ELEVENLABS_VOICE_ID"]
+        or DEFAULT_EVAL_VOICE_ID
     )
     return ElevenLabsHttpTTSService(
         api_key=os.environ["ELEVENLABS_API_KEY"],

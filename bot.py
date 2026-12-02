@@ -7,12 +7,13 @@ STT, LLM and TTS are all Pipecat library components.
 
 import asyncio
 import os
+import time
 
 from dotenv import load_dotenv
 from loguru import logger
 from pipecat.adapters.llm.schemas.direct_function import tool_options
 from pipecat.evals.transport import EvalTransportParams
-from pipecat.frames.frames import EndWorkerFrame, LLMRunFrame
+from pipecat.frames.frames import LLMRunFrame
 from pipecat.observers.loggers.metrics_log_observer import MetricsLogObserver
 from pipecat.observers.user_bot_latency_observer import UserBotLatencyObserver
 from pipecat.pipeline.pipeline import Pipeline
@@ -45,7 +46,11 @@ from pipecat.workers.runner import WorkerRunner
 from backchannel import BackchannelFluxSTTService
 from costs import UsageObserver, log_call_cost
 from daily_room import delete_daily_room
-from observers import CallTranscriptObserver, TranscriptTimingObserver
+from observers import (
+    BotStoppedObserver,
+    CallTranscriptObserver,
+    TranscriptTimingObserver,
+)
 from session_log import LogSink, setup_session_logging, stop_session_logging
 from transcript import CallRecord
 
@@ -54,19 +59,22 @@ load_dotenv()
 SYSTEM_INSTRUCTION = """You are Chris, a warm interviewer for an entry-level customer service role.
 The candidate is on a phone, may be nervous, and may speak English with an accent. Accent is not a problem.
 
-Run a five-minute practice interview:
+Run a practice interview. The five-minute timer is a maximum, not a target.
 - Greet the candidate in one short sentence and ask the first question.
-- Ask one question at a time. Cover: tell me about yourself; why this role; a time you helped an upset customer; how you would handle an angry customer. Ask one short follow-up if an answer is thin.
+- Ask one question at a time. Cover all four core questions: tell me about yourself; why this role; a time you helped an upset customer; how you would handle an angry customer. Ask one short follow-up if an answer is thin.
 - Keep every reply to one or two short spoken sentences. No lists, bullets, emojis, or stage directions.
 - Never talk over the candidate. If interrupted, stop and respond to what they actually said.
 - Do not score, correct, or give feedback during the interview. Feedback comes after the call.
 - If the candidate is quiet, wait. Do not fill every pause.
-- At about five minutes, thank them, say the practice interview is complete, and say goodbye. Do not ask another question.
-- When the interview is over, say a short goodbye and call end_interview in the same turn. Do not call it before you have said goodbye. The call stays up until your goodbye has played.
+- Once you have asked all four core questions AND at least 1.5 minutes have passed, thank the candidate, say the practice interview is complete, say goodbye, and call end_interview in the same response. Do not wait for the candidate to say goodbye.
+- Never end before both conditions are true. If the candidate seems finished but you have not asked all four core questions, ask the next one. If 1.5 minutes have not passed, keep the interview going.
+- If the five-minute timer fires, wrap up then even if some questions are still unanswered.
+- Every goodbye must include end_interview in the same response. Never call it at the start, mid-answer, or when the candidate is only pausing.
 
 Your replies are spoken aloud, so write only words that should be said."""
 
 SESSION_SECONDS = int(os.getenv("SESSION_SECONDS", "300"))
+MIN_INTERVIEW_SECONDS = int(os.getenv("MIN_INTERVIEW_SECONDS", "90"))
 END_GRACE_SECONDS = int(os.getenv("END_GRACE_SECONDS", "15"))
 
 TRANSPORT_PARAMS = {
@@ -85,6 +93,7 @@ async def run_bot(
     transport: BaseTransport, room_url: str | None, record: CallRecord | None = None
 ) -> None:
     record = record or CallRecord()
+    started_at = time.monotonic()
     stt = BackchannelFluxSTTService(
         api_key=os.environ["DEEPGRAM_API_KEY"],
         settings=DeepgramFluxSTTSettings(
@@ -112,6 +121,7 @@ async def run_bot(
     )
 
     end_requested = asyncio.Event()
+    bot_stopped = BotStoppedObserver()
     ending = False
 
     @tool_options(cancel_on_interruption=False)
@@ -123,11 +133,24 @@ async def run_bot(
         """
         nonlocal ending
         logger.info("end_interview called")
+        elapsed = time.monotonic() - started_at
+        # A tool call can arrive with an incomplete-turn marker (◐/○), or be
+        # injected by the candidate. Do not let either end the practice early.
+        if elapsed < MIN_INTERVIEW_SECONDS:
+            logger.warning(
+                f"end_interview rejected at {elapsed:.1f}s; "
+                f"the interview needs at least {MIN_INTERVIEW_SECONDS}s"
+            )
+            await params.result_callback(
+                {
+                    "error": "The interview needs at least 1.5 minutes and all four "
+                    "core questions before it can end."
+                }
+            )
+            return
         ending = True
         await params.result_callback(None)
         end_requested.set()
-        # Drain the farewell's queued audio, then close the worker.
-        await params.llm.push_frame(EndWorkerFrame())
 
     context = LLMContext(tools=[end_interview])
     user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
@@ -141,7 +164,9 @@ async def run_bot(
                 config=UserTurnCompletionConfig(
                     instructions=USER_TURN_COMPLETION_INSTRUCTIONS
                     + "\n- A reply can be ● and a tool call together: when you say goodbye, "
-                    "write ● and your goodbye, then call end_interview in the same response.",
+                    "write ● and your goodbye, then call end_interview in the same response."
+                    "\n- Never call a tool when the marker is ◐ or ○. A tool call is only "
+                    "valid with ●.",
                     incomplete_short_timeout=4.0,
                     incomplete_long_timeout=8.0,
                 )
@@ -181,11 +206,35 @@ async def run_bot(
             TranscriptTimingObserver(),
             CallTranscriptObserver(record),
             UsageObserver(record),
+            bot_stopped,
         ],
     )
 
     started = False
     session_task: asyncio.Task | None = None
+
+    async def finish_call() -> None:
+        nonlocal ending
+        await end_requested.wait()
+
+        # The tool can run while the farewell is still playing. Give TTS a
+        # moment to start, then wait for the goodbye to finish before deleting
+        # the room. Do not wait for the pipeline/client teardown: that can
+        # leave the call open after the agent has already ended it.
+        await asyncio.sleep(0.8)
+        try:
+            await asyncio.wait_for(bot_stopped.stopped.wait(), timeout=8)
+        except TimeoutError:
+            logger.warning("Goodbye did not finish within 8s; ending anyway")
+
+        await asyncio.sleep(1)
+        ending = True
+        logger.info("Ending the call")
+        if room_url:
+            await delete_daily_room(room_url)
+        await worker.cancel()
+
+    finish_task = asyncio.create_task(finish_call())
 
     async def end_session() -> None:
         nonlocal ending
@@ -206,8 +255,7 @@ async def run_bot(
             await asyncio.wait_for(end_requested.wait(), timeout=END_GRACE_SECONDS)
         except TimeoutError:
             logger.warning("end_interview was not called; ending the call")
-            ending = True
-            await worker.queue_frames([EndWorkerFrame()])
+            end_requested.set()
 
     @transport.event_handler("on_client_connected")
     async def on_client_connected(transport, client):
@@ -231,15 +279,20 @@ async def run_bot(
         if ending:
             return
         logger.info("Candidate disconnected")
-        if session_task and not session_task.done():
-            session_task.cancel()
+        for task in (session_task, finish_task):
+            if task and not task.done():
+                task.cancel()
         await worker.cancel()
 
     runner = WorkerRunner(handle_sigint=False)
     await runner.add_workers(worker)
     await runner.run()
+    if session_task and not session_task.done():
+        session_task.cancel()
+    if not finish_task.done():
+        finish_task.cancel()
     record.finish()
-    if room_url:
+    if room_url and not ending:
         await delete_daily_room(room_url)
 
 
