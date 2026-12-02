@@ -423,7 +423,7 @@ def call(session_id: str = ""):
         Div(
             Div(cls="orb"),
             H1("Practice complete"),
-            P("Nice work. Feedback is next.", cls="muted"),
+            P("Nice work. You can try again whenever you're ready.", cls="muted"),
             P("Maya has finished the practice.", id="done-status", cls="status"),
             A("Try again", href=index.to(), cls="button"),
             cls="done",
