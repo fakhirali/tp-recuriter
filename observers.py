@@ -63,14 +63,17 @@ class CallTranscriptObserver(BaseObserver):
 
 
 class BotStoppedObserver(BaseObserver):
-    """Set an event the next time the bot finishes speaking."""
+    """Track whether the bot is currently speaking."""
 
     def __init__(self) -> None:
         super().__init__(observe_every_push=False)
         self.stopped = asyncio.Event()
+        self.stopped.set()
 
     async def on_push_frame(self, data: FramePushed) -> None:
-        if isinstance(data.frame, BotStoppedSpeakingFrame):
+        if isinstance(data.frame, BotStartedSpeakingFrame):
+            self.stopped.clear()
+        elif isinstance(data.frame, BotStoppedSpeakingFrame):
             self.stopped.set()
 
 

@@ -40,7 +40,7 @@ from pipecat.transports.daily.transport import DailyParams, DailyTransport
 from pipecat.workers.runner import WorkerRunner
 
 from daily_room import delete_daily_room
-from observers import CandidateTranscriptObserver
+from observers import BotStoppedObserver, CandidateTranscriptObserver
 from transcript import CallRecord
 
 load_dotenv(override=True)
@@ -75,7 +75,7 @@ async def run_bot(
 ) -> None:
     record = record or CallRecord()
     end_requested = asyncio.Event()
-    bot_stopped = asyncio.Event()
+    bot_stopped = BotStoppedObserver()
 
     @tool_options(cancel_on_interruption=False)
     async def end_interview(params: FunctionCallParams):
@@ -85,7 +85,6 @@ async def run_bot(
         said a short goodbye.
         """
         logger.info("end_interview called")
-        bot_stopped.clear()
         await params.result_callback(None)
         end_requested.set()
 
@@ -156,7 +155,6 @@ async def run_bot(
         if text:
             logger.info(f"[chris] {text}")
             record.add_interviewer(text)
-        bot_stopped.set()
 
     worker = PipelineWorker(
         pipeline,
@@ -166,6 +164,7 @@ async def run_bot(
             latency,
             speech,
             CandidateTranscriptObserver(record),
+            bot_stopped,
         ],
     )
 
@@ -180,7 +179,7 @@ async def run_bot(
         # The tool can run before the farewell has been spoken, or alongside
         # it. Wait for the bot to finish the sentence before closing the room.
         try:
-            await asyncio.wait_for(bot_stopped.wait(), timeout=10)
+            await asyncio.wait_for(bot_stopped.stopped.wait(), timeout=10)
         except TimeoutError:
             logger.warning("Goodbye did not finish within 10s; ending anyway")
 

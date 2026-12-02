@@ -13,7 +13,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from loguru import logger
 from pipecat.adapters.llm.schemas.direct_function import tool_options
-from pipecat.frames.frames import LLMRunFrame
+from pipecat.frames.frames import EndWorkerFrame, LLMRunFrame
 from pipecat.observers.loggers.metrics_log_observer import MetricsLogObserver
 from pipecat.observers.user_bot_latency_observer import UserBotLatencyObserver
 from pipecat.pipeline.pipeline import Pipeline
@@ -44,7 +44,7 @@ from pipecat.workers.runner import WorkerRunner
 
 from backchannel import BackchannelFluxSTTService
 from daily_room import delete_daily_room
-from observers import BotStoppedObserver, CallTranscriptObserver, TranscriptTimingObserver
+from observers import CallTranscriptObserver, TranscriptTimingObserver
 from transcript import CallRecord
 
 load_dotenv()
@@ -99,7 +99,7 @@ async def run_bot(
     )
 
     end_requested = asyncio.Event()
-    bot_stopped = BotStoppedObserver()
+    ending = False
 
     @tool_options(cancel_on_interruption=False)
     async def end_interview(params: FunctionCallParams):
@@ -108,10 +108,13 @@ async def run_bot(
         Use this only when the interview is over and you have just said a short
         goodbye.
         """
+        nonlocal ending
         logger.info("end_interview called")
-        bot_stopped.stopped.clear()
+        ending = True
         await params.result_callback(None)
         end_requested.set()
+        # Drain the farewell's queued audio, then close the worker.
+        await params.llm.push_frame(EndWorkerFrame())
 
     context = LLMContext(tools=[end_interview])
     user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
@@ -164,34 +167,14 @@ async def run_bot(
             latency,
             TranscriptTimingObserver(),
             CallTranscriptObserver(record),
-            bot_stopped,
         ],
     )
 
     started = False
-    ending = False
     session_task: asyncio.Task | None = None
 
-    async def finish_call() -> None:
-        nonlocal ending
-        await end_requested.wait()
-
-        # The tool can run before the farewell has been spoken, or alongside
-        # it. Wait for the bot to finish the sentence before closing the room.
-        try:
-            await asyncio.wait_for(bot_stopped.stopped.wait(), timeout=10)
-        except TimeoutError:
-            logger.warning("Goodbye did not finish within 10s; ending anyway")
-
-        await asyncio.sleep(1)
-        ending = True
-        logger.info("Ending the call")
-        await delete_daily_room(room_url)
-        await worker.cancel()
-
-    finish_task = asyncio.create_task(finish_call())
-
     async def end_session() -> None:
+        nonlocal ending
         await asyncio.sleep(SESSION_SECONDS)
         if ending:
             return
@@ -209,8 +192,8 @@ async def run_bot(
             await asyncio.wait_for(end_requested.wait(), timeout=END_GRACE_SECONDS)
         except TimeoutError:
             logger.warning("end_interview was not called; ending the call")
-            bot_stopped.stopped.clear()
-            end_requested.set()
+            ending = True
+            await worker.queue_frames([EndWorkerFrame()])
 
     @transport.event_handler("on_client_connected")
     async def on_client_connected(transport, client):
@@ -234,20 +217,15 @@ async def run_bot(
         if ending:
             return
         logger.info("Candidate disconnected")
-        for task in (session_task, finish_task):
-            if task and not task.done():
-                task.cancel()
+        if session_task and not session_task.done():
+            session_task.cancel()
         await worker.cancel()
 
     runner = WorkerRunner(handle_sigint=False)
     await runner.add_workers(worker)
     await runner.run()
     record.finish()
-
-    # The tool path deletes the room before shutting down. If the candidate
-    # left first, clean up the room here.
-    if not ending:
-        await delete_daily_room(room_url)
+    await delete_daily_room(room_url)
 
 
 def setup_logging(room_url: str) -> int:

@@ -115,8 +115,8 @@ When the call ends, “See your feedback” opens `/result?session_id=...`. The 
 page scores the structured transcript and timing metadata with `SCORING_MODEL`
 (default `gpt-6-luna`): Fluency, Clarity, Pace and Grammar, plus two or three
 tips with exact quotes. Clarity means how easily a listener understood the
-candidate; accent is not scored. The feedback is fetched with HTMX after the
-page loads and cached per session.
+candidate; accent is not scored. Scoring starts as soon as the bot session
+ends; the result page reads the cached result, or waits for it with HTMX.
 
 ## Recording
 

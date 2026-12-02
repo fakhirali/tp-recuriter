@@ -268,6 +268,16 @@ async def monitor_session(session_id: str, task: asyncio.Task) -> None:
             return
 
 
+async def score_session(session_id: str, session: dict) -> None:
+    """Score as soon as the call ends, not when the result page is opened."""
+    record = session.get("record")
+    if record is None:
+        return
+    record.finish()
+    session["feedback"] = await score_interview(record)
+    logger.info(f"Scored UI session {session_id}")
+
+
 def end_session(session_id: str, task: asyncio.Task) -> None:
     """Drop the session and its log sink once the bot task finishes."""
     session = SESSIONS.pop(session_id, None)
@@ -286,6 +296,7 @@ def end_session(session_id: str, task: asyncio.Task) -> None:
     if record:
         record.finish()
     RESULTS[session_id] = session
+    session["scoring_task"] = asyncio.create_task(score_session(session_id, session))
 
     stop_logging(session["log_sink"])
     logger.info(f"Ended UI session {session_id}")
@@ -460,6 +471,13 @@ async def score(session_id: str = ""):
     session = SESSIONS.get(session_id) or RESULTS.get(session_id)
     if not session:
         return Div("This practice is no longer available.", cls="feedback")
+
+    scoring_task = session.get("scoring_task")
+    if scoring_task:
+        try:
+            await scoring_task
+        except Exception as error:
+            logger.opt(exception=error).warning(f"Scoring task failed for {session_id}")
 
     if not session.get("feedback"):
         record = session.get("record")
