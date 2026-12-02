@@ -25,6 +25,11 @@ SESSIONS: dict[str, dict] = {}
 # Matches the Daily room expiry, so a call that never ends cannot hold memory.
 ROOM_TTL_SECONDS = 3600
 
+
+@rt("/health")
+def health():
+    return {"status": "ok", "sessions": len(SESSIONS)}
+
 STYLE = """
 :root { color-scheme: dark; }
 * { box-sizing: border-box; }
@@ -93,8 +98,10 @@ a { color: #9ec5ff; }
   0%, 100% { transform: scale(0.82); opacity: 0.3; }
   50% { transform: scale(1); opacity: 0.8; }
 }
-.orb.interviewer, .orb.speaking { animation-duration: 1.1s; }
-.orb.you { background: radial-gradient(circle at 35% 30%, #d8ffe8, #57e3a2 42%, #1b9b74 70%, #0a3d32); box-shadow: 0 0 55px rgba(80, 230, 170, 0.55); }
+.orb.interviewer {
+  animation-duration: 1.1s;
+  box-shadow: 0 0 65px rgba(130, 170, 255, 0.75), inset 0 0 25px rgba(255,255,255,0.3);
+}
 .orb.error { background: radial-gradient(circle at 35% 30%, #ffd4d4, #ff6b6b 45%, #8a1f2d 75%); box-shadow: 0 0 40px rgba(255, 100, 100, 0.4); animation: none; }
 .role { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.14em; color: #7f8aa8; margin: 0; }
 .status { min-height: 26px; font-size: 0.95rem; color: #c8d2ea; margin-top: 10px; }
@@ -215,15 +222,43 @@ async def expire_session(session_id: str, task: asyncio.Task) -> None:
         task.cancel()
 
 
+async def monitor_session(session_id: str, task: asyncio.Task) -> None:
+    """Cancel the bot when its Daily room disappears, however it went away."""
+    session = SESSIONS.get(session_id)
+    if not session:
+        return
+
+    api_key = os.environ["DAILY_API_KEY"]
+    api_url = os.getenv("DAILY_API_URL", "https://api.daily.co/v1")
+    headers = {"Authorization": f"Bearer {api_key}"}
+
+    while not task.done():
+        await asyncio.sleep(15)
+        if task.done():
+            return
+        try:
+            async with httpx.AsyncClient(timeout=5) as client:
+                response = await client.get(
+                    f"{api_url}/rooms/{session['room_name']}", headers=headers
+                )
+        except Exception:
+            continue
+        if response.status_code == 404:
+            logger.info(f"Room {session['room_name']} is gone; ending session {session_id}")
+            task.cancel()
+            return
+
+
 def end_session(session_id: str, task: asyncio.Task) -> None:
     """Drop the session and its log sink once the bot task finishes."""
     session = SESSIONS.pop(session_id, None)
     if session is None:
         return
 
-    expiry = session.get("expiry")
-    if expiry and not expiry.done():
-        expiry.cancel()
+    for key in ("expiry", "monitor"):
+        watcher = session.get(key)
+        if watcher and not watcher.done():
+            watcher.cancel()
 
     if not task.cancelled() and (error := task.exception()):
         logger.opt(exception=error).error(f"Session {session_id} failed")
@@ -253,6 +288,7 @@ async def start_session(mode: str):
     session["mode"] = mode
     SESSIONS[session_id] = session
     session["expiry"] = asyncio.create_task(expire_session(session_id, task))
+    session["monitor"] = asyncio.create_task(monitor_session(session_id, task))
     task.add_done_callback(lambda finished: end_session(session_id, finished))
     logger.info(f"Started {mode} UI session {session_id} in {session['room_name']}")
 
@@ -293,8 +329,11 @@ function fmt(n) {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-function setMode(mode, text) {
+function setOrb(mode) {
   orb.className = 'orb' + (mode ? ' ' + mode : '');
+}
+
+function setStatus(text) {
   status.textContent = text;
 }
 
@@ -323,7 +362,7 @@ function startTimer() {
       timer.textContent = '0:00';
       clearInterval(timerId);
       timerId = null;
-      setMode('listening', 'Wrapping up…');
+      setStatus('Wrapping up…');
       return;
     }
     timer.textContent = fmt(remaining);
@@ -331,7 +370,8 @@ function startTimer() {
 }
 
 if (!Daily) {
-  setMode('error', 'Could not load the call. Refresh and try again.');
+  setOrb('error');
+  setStatus('Could not load the call. Refresh and try again.');
 } else {
   call = Daily.createCallObject({
     audioSource: true,
@@ -341,12 +381,12 @@ if (!Daily) {
   });
 
   call.on('joined-meeting', () => {
-    setMode('listening', 'Chris is joining…');
+    setStatus('Chris is joining…');
     startTimer();
   });
 
   call.on('participant-joined', ({ participant }) => {
-    if (!participant.local) setMode('listening', 'Chris is here. Say hello.');
+    if (!participant.local) setStatus('Take your time.');
   });
 
   call.on('track-started', ({ participant, track, type }) => {
@@ -371,9 +411,9 @@ if (!Daily) {
     if (ended) return;
     const local = call.participants().local;
     const id = activeSpeaker && activeSpeaker.peerId;
-    if (!id) setMode('listening', 'Listening…');
-    else if (local && id === local.session_id) setMode('you', 'You are speaking…');
-    else setMode('interviewer', 'Chris is speaking…');
+    if (!id) setOrb('');
+    else if (local && id === local.session_id) setOrb('');
+    else setOrb('interviewer');
   });
 
   call.on('participant-left', ({ participant }) => {
@@ -384,12 +424,16 @@ if (!Daily) {
 
   call.on('camera-error', (event) => {
     console.error(event);
-    setMode('error', 'We cannot hear you. Allow microphone access in your browser, then reload.');
+    setOrb('error');
+    setStatus('We cannot hear you. Allow microphone access in your browser, then reload.');
   });
 
   call.on('error', (event) => {
     console.error(event);
-    if (!ended) setMode('error', 'Connection problem. Check your microphone and try again.');
+    if (!ended) {
+      setOrb('error');
+      setStatus('Connection problem. Check your microphone and try again.');
+    }
   });
 
   mute.addEventListener('click', () => {
@@ -416,7 +460,8 @@ if (!Daily) {
 
   call.join({ url: ROOM_URL, startVideoOff: true }).catch((event) => {
     console.error(event);
-    setMode('error', 'Could not connect. Check your internet and microphone, then try again.');
+    setOrb('error');
+    setStatus('Could not connect. Check your internet and microphone, then try again.');
   });
 }
 
@@ -511,4 +556,4 @@ async def status(session_id: str = ""):
         return {"ended": False}
 
 
-serve(port=8000)
+serve(port=8000, reload=False)
