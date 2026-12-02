@@ -41,6 +41,7 @@ from pipecat.turns.user_turn_strategies import (
 from pipecat.workers.runner import WorkerRunner
 
 from backchannel import BackchannelFluxSTTService
+from observers import TranscriptTimingObserver
 
 load_dotenv(override=True)
 
@@ -131,7 +132,7 @@ async def run_bot(transport: BaseTransport) -> None:
     worker = PipelineWorker(
         pipeline,
         params=PipelineParams(enable_metrics=True, enable_usage_metrics=True),
-        observers=[MetricsLogObserver(), latency],
+        observers=[MetricsLogObserver(), latency, TranscriptTimingObserver()],
     )
 
     started = False
