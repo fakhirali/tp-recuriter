@@ -10,6 +10,7 @@ import os
 from datetime import datetime
 from pathlib import Path
 
+import httpx
 from dotenv import load_dotenv
 from loguru import logger
 from pipecat.frames.frames import LLMRunFrame
@@ -43,7 +44,7 @@ from pipecat.workers.runner import WorkerRunner
 from backchannel import BackchannelFluxSTTService
 from observers import TranscriptTimingObserver
 
-load_dotenv(override=True)
+load_dotenv()
 
 SYSTEM_INSTRUCTION = """You are Maya, a warm interviewer for an entry-level customer service role.
 The candidate is on a phone, may be nervous, and may speak English with an accent. Accent is not a problem.
@@ -55,14 +56,38 @@ Run a five-minute practice interview:
 - Never talk over the candidate. If interrupted, stop and respond to what they actually said.
 - Do not score, correct, or give feedback during the interview. Feedback comes after the call.
 - If the candidate is quiet, wait. Do not fill every pause.
-- At about five minutes, thank them and say the practice interview is complete.
+- At about five minutes, thank them, say the practice interview is complete, and say goodbye. Do not ask another question. The call ends after you say goodbye.
 
 Your replies are spoken aloud, so write only words that should be said."""
 
 SESSION_SECONDS = int(os.getenv("SESSION_SECONDS", "300"))
+END_GRACE_SECONDS = int(os.getenv("END_GRACE_SECONDS", "15"))
 
 
-async def run_bot(transport: BaseTransport) -> None:
+async def delete_daily_room(room_url: str) -> None:
+    """Delete a room created for this session, ending the call for everyone."""
+    # An existing room supplied by the developer is not ours to delete.
+    if os.getenv("DAILY_ROOM_URL"):
+        return
+
+    room = room_url.rstrip("/").rsplit("/", 1)[-1]
+    api_key = os.getenv("DAILY_API_KEY")
+    if not room or not api_key:
+        return
+
+    api_url = os.getenv("DAILY_API_URL", "https://api.daily.co/v1")
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            response = await client.delete(
+                f"{api_url}/rooms/{room}",
+                headers={"Authorization": f"Bearer {api_key}"},
+            )
+        logger.info(f"Deleted Daily room {room}: HTTP {response.status_code}")
+    except Exception as e:
+        logger.warning(f"Could not delete Daily room {room}: {e}")
+
+
+async def run_bot(transport: BaseTransport, room_url: str) -> None:
     stt = BackchannelFluxSTTService(
         api_key=os.environ["DEEPGRAM_API_KEY"],
         settings=DeepgramFluxSTTSettings(
@@ -136,9 +161,13 @@ async def run_bot(transport: BaseTransport) -> None:
     )
 
     started = False
+    ending = False
+    session_task: asyncio.Task | None = None
 
     async def end_session() -> None:
+        nonlocal ending
         await asyncio.sleep(SESSION_SECONDS)
+        logger.info("Time is up; asking the interviewer to wrap up")
         context.add_message(
             {
                 "role": "developer",
@@ -147,9 +176,16 @@ async def run_bot(transport: BaseTransport) -> None:
         )
         await worker.queue_frames([LLMRunFrame()])
 
+        # Let the goodbye finish playing before ending the room.
+        await asyncio.sleep(END_GRACE_SECONDS)
+        ending = True
+        logger.info("Ending the call")
+        await delete_daily_room(room_url)
+        await worker.cancel()
+
     @transport.event_handler("on_client_connected")
     async def on_client_connected(transport, client):
-        nonlocal started
+        nonlocal started, session_task
         if started:
             return
         started = True
@@ -161,11 +197,16 @@ async def run_bot(transport: BaseTransport) -> None:
             }
         )
         await worker.queue_frames([LLMRunFrame()])
-        asyncio.create_task(end_session())
+        session_task = asyncio.create_task(end_session())
 
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(transport, client):
+        nonlocal session_task
+        if ending:
+            return
         logger.info("Candidate disconnected")
+        if session_task and not session_task.done():
+            session_task.cancel()
         await worker.cancel()
 
     runner = WorkerRunner(handle_sigint=False)
@@ -201,7 +242,7 @@ async def bot(runner_args: RunnerArguments) -> None:
         case _:
             raise ValueError(f"Unsupported runner arguments: {type(runner_args)}")
 
-    await run_bot(transport)
+    await run_bot(transport, runner_args.room_url)
 
 
 if __name__ == "__main__":

@@ -30,6 +30,24 @@ uv run bot.py --transport daily
 `bot.py` uses Pipecat's runner, which creates a Daily room and prints the URL to
 open. To use an existing room, set `DAILY_ROOM_URL` and `DAILY_TOKEN`.
 
+### Live-model variant
+
+`bot_live.py` runs the same interview on GPT-Live-1.1 alone: the model does its
+own turn-taking, listening and speech, so there is no Deepgram or ElevenLabs hop
+between the candidate and the interviewer.
+
+```bash
+uv run bot_live.py --transport daily
+```
+
+`OPENAI_LIVE_MODEL` defaults to `gpt-live-1.1` and `OPENAI_LIVE_VOICE` to the
+API's default voice. `OPENAI_LIVE_STORE=true` keeps each session for 30 days as
+a stereo WAV (candidate on the left, interviewer on the right); storage is off
+by default, as in the API.
+
+Each spoken turn is written to the session log as `[candidate] ...` or
+`[maya] ...`, one line per turn, alongside the Pipecat metrics.
+
 The Pipecat init skill is a local development aid, not a runtime dependency, and
 is git-ignored. Reinstall it with:
 
@@ -51,8 +69,11 @@ Daily input -> Flux STT (+ backchannel gate) -> user aggregator
   until it decides whether the candidate is backchanneling or taking the floor.
   Backchannels never reach the LLM context.
 - Interruptions, barge-in, context truncation and resampling are Pipecat
-  components. The only custom logic is the interview prompt and the 5-minute
-  timer.
+  components. The only custom logic is the interview prompt, the 5-minute
+  timer, and ending the call.
+- At five minutes the interviewer says goodbye, waits 15 seconds for the audio
+  to finish, then deletes the Daily room. That ends the call for the candidate
+  too, not just the bot.
 
 ## Recording
 
@@ -77,7 +98,10 @@ call; a clean candidate WAV for scoring will come from the worker later.
 | `DEEPGRAM_API_KEY` | Flux STT |
 | `ELEVENLABS_API_KEY` / `ELEVENLABS_VOICE_ID` | Interviewer voice |
 | `OPENAI_API_KEY` / `OPENAI_MODEL` | Interviewer LLM, default `gpt-6-luna` |
+| `OPENAI_LIVE_MODEL` / `OPENAI_LIVE_VOICE` | GPT-Live interviewer, default `gpt-live-1.1` and API voice |
+| `OPENAI_LIVE_STORE` | `true` keeps a 30-day stereo recording of the live session |
 | `SESSION_SECONDS` | Interview length, default 300 |
+| `END_GRACE_SECONDS` | Goodbye playback time before ending the room, default 15 |
 
 ## Third-party code
 
