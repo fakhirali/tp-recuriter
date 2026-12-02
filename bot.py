@@ -7,10 +7,14 @@ STT, LLM and TTS are all Pipecat library components.
 
 import asyncio
 import os
+from datetime import datetime
+from pathlib import Path
 
 from dotenv import load_dotenv
 from loguru import logger
 from pipecat.frames.frames import LLMRunFrame
+from pipecat.observers.loggers.metrics_log_observer import MetricsLogObserver
+from pipecat.observers.user_bot_latency_observer import UserBotLatencyObserver
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker
 from pipecat.processors.aggregators.llm_context import LLMContext
@@ -117,9 +121,17 @@ async def run_bot(transport: BaseTransport) -> None:
         ]
     )
 
+    latency = UserBotLatencyObserver()
+
+    @latency.event_handler("on_latency_breakdown")
+    async def on_latency_breakdown(observer, breakdown):
+        for line in breakdown.turn_contribution_lines():
+            logger.info(line)
+
     worker = PipelineWorker(
         pipeline,
         params=PipelineParams(enable_metrics=True, enable_usage_metrics=True),
+        observers=[MetricsLogObserver(), latency],
     )
 
     started = False
@@ -160,9 +172,22 @@ async def run_bot(transport: BaseTransport) -> None:
     await runner.run()
 
 
+def setup_logging(room_url: str) -> None:
+    """Write every session to its own log file, including Pipecat metrics."""
+    logs = Path("logs")
+    logs.mkdir(exist_ok=True)
+    room = room_url.rstrip("/").rsplit("/", 1)[-1] or "session"
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    path = logs / f"{room}-{stamp}.log"
+    logger.add(str(path), level="DEBUG", enqueue=True)
+    logger.info(f"Writing session logs to {path}")
+
+
 async def bot(runner_args: RunnerArguments) -> None:
     match runner_args:
         case DailyRunnerArguments():
+            setup_logging(runner_args.room_url)
+            logger.info(f"Daily room: {runner_args.room_url}")
             transport = DailyTransport(
                 runner_args.room_url,
                 runner_args.token,
