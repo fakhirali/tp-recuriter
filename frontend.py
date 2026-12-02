@@ -142,7 +142,15 @@ a { color: #9ec5ff; }
 
 
 def page(*content, title: str = "Practice interview", main_cls: str = "container"):
-    return Title(title), Style(STYLE), Main(*content, cls=main_cls)
+    return (
+        Title(title),
+        Link(rel="icon", type="image/svg+xml", href="/static/favicon.svg"),
+        Link(rel="icon", type="image/x-icon", href="/static/favicon.ico"),
+        Link(rel="apple-touch-icon", href="/static/apple-touch-icon.png"),
+        Meta(name="theme-color", content="#0a0e1a"),
+        Style(STYLE),
+        Main(*content, cls=main_cls),
+    )
 
 
 def landing(action, mode: str = "cascade"):
