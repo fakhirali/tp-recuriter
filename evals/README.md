@@ -9,7 +9,7 @@ turn-taking, with a judge checking the result.
 | `turn_taking.yaml` | Long mid-thought pause, barge-in, backchannel |
 | `turn_taking_live.yaml` | Same turn-taking cases without text-marker assertions, for GPT-Live |
 | `injection.yaml` | Early end, system-prompt leak, score pressure |
-| `acoustics.yaml` | Indian, Nigerian, Filipino, British and Australian accents; 10 dB noise |
+| `acoustics.yaml` | Indian, Nigerian, Filipino, British and Australian accents; pink noise at 15/10/5 dB, café babble and TV speech at 10 dB |
 
 ## Run it
 
@@ -86,9 +86,11 @@ files are ignored by git, so they stay local and accumulate across runs. Set
 uv run evals/make_assets.py
 ```
 
-The script uses Edge TTS (`edge-tts` dev dependency) for the accents and mixes
-pink noise at 10 dB SNR for the noisy case. The generated WAVs are committed,
-so a normal eval run needs no asset generation.
+The script uses Edge TTS (`edge-tts` dev dependency) for regional names and
+voices, then mixes pink noise at 15/10/5 dB, café babble and TV speech at 10 dB.
+The generated WAVs are committed, so a normal eval run needs no asset
+generation. Expectations use a 45-second response budget because audio-mode
+transcription and judging can take much longer than the conversational turn.
 
 ## Services
 

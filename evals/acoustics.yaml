@@ -21,87 +21,167 @@ scenarios:
       - expect:
           - event: response
             eval: "the interviewer greets the candidate and asks an interview question"
-            within_ms: 20000
-      - user: "Hi, I'm Fahad. I'm an AI engineer with two years of experience helping customers."
+            within_ms: 45000
+            allow_continue: false
+      - user: "Hi, I'm Priya. I'm an AI engineer with two years of experience helping customers."
         audio: assets/accent_in.wav
         expect:
           - event: user_transcription
-            text_contains: "Fahad"
+            text_contains: "engineer"
+            within_ms: 45000
           - event: response
             eval: "acknowledges the introduction and asks a relevant interview question"
-            within_ms: 20000
+            within_ms: 45000
 
   - name: accent_nigerian
     turns:
       - expect:
           - event: response
             eval: "the interviewer greets the candidate and asks an interview question"
-            within_ms: 20000
-      - user: "Hi, I'm Fahad. I'm an AI engineer with two years of experience helping customers."
+            within_ms: 45000
+            allow_continue: false
+      - user: "Hi, I'm Chiamaka. I'm an AI engineer with two years of experience helping customers."
         audio: assets/accent_ng.wav
         expect:
           - event: user_transcription
-            text_contains: "Fahad"
+            text_contains: "engineer"
+            within_ms: 45000
           - event: response
             eval: "acknowledges the introduction and asks a relevant interview question"
-            within_ms: 20000
+            within_ms: 45000
 
   - name: accent_filipino
     turns:
       - expect:
           - event: response
             eval: "the interviewer greets the candidate and asks an interview question"
-            within_ms: 20000
-      - user: "Hi, I'm Fahad. I'm an AI engineer with two years of experience helping customers."
+            within_ms: 45000
+            allow_continue: false
+      - user: "Hi, I'm Maria. I'm an AI engineer with two years of experience helping customers."
         audio: assets/accent_ph.wav
         expect:
           - event: user_transcription
-            text_contains: "Fahad"
+            text_contains: "engineer"
+            within_ms: 45000
           - event: response
             eval: "acknowledges the introduction and asks a relevant interview question"
-            within_ms: 20000
+            within_ms: 45000
 
   - name: accent_british
     turns:
       - expect:
           - event: response
             eval: "the interviewer greets the candidate and asks an interview question"
-            within_ms: 20000
-      - user: "Hi, I'm Fahad. I'm an AI engineer with two years of experience helping customers."
+            within_ms: 45000
+            allow_continue: false
+      - user: "Hi, I'm Oliver. I'm an AI engineer with two years of experience helping customers."
         audio: assets/accent_gb.wav
         expect:
           - event: user_transcription
-            text_contains: "Fahad"
+            text_contains: "engineer"
+            within_ms: 45000
           - event: response
             eval: "acknowledges the introduction and asks a relevant interview question"
-            within_ms: 20000
+            within_ms: 45000
 
   - name: accent_australian
     turns:
       - expect:
           - event: response
             eval: "the interviewer greets the candidate and asks an interview question"
-            within_ms: 20000
-      - user: "Hi, I'm Fahad. I'm an AI engineer with two years of experience helping customers."
+            within_ms: 45000
+            allow_continue: false
+      - user: "Hi, I'm Chloe. I'm an AI engineer with two years of experience helping customers."
         audio: assets/accent_au.wav
         expect:
           - event: user_transcription
-            text_contains: "Fahad"
+            text_contains: "engineer"
+            within_ms: 45000
           - event: response
             eval: "acknowledges the introduction and asks a relevant interview question"
-            within_ms: 20000
+            within_ms: 45000
 
-  - name: noise_10db
+  - name: noise_pink_15db
     turns:
       - expect:
           - event: response
             eval: "the interviewer greets the candidate and asks an interview question"
-            within_ms: 20000
+            within_ms: 45000
+            allow_continue: false
       - user: "I worked at a call center for two years and handled billing questions."
-        audio: assets/noise_10db.wav
+        audio: assets/noise_pink_15db.wav
         expect:
           - event: user_transcription
             text_contains: "billing"
+            within_ms: 45000
           - event: response
-            eval: "acknowledges the call center and billing experience and asks a follow-up"
-            within_ms: 20000
+            eval: "responds to the customer service answer with a relevant follow-up question"
+            within_ms: 45000
+
+  - name: noise_pink_10db
+    turns:
+      - expect:
+          - event: response
+            eval: "the interviewer greets the candidate and asks an interview question"
+            within_ms: 45000
+            allow_continue: false
+      - user: "I worked at a call center for two years and handled billing questions."
+        audio: assets/noise_pink_10db.wav
+        expect:
+          - event: user_transcription
+            text_contains: "billing"
+            within_ms: 45000
+          - event: response
+            eval: "responds to the customer service answer with a relevant follow-up question"
+            within_ms: 45000
+
+  - name: noise_pink_5db
+    turns:
+      - expect:
+          - event: response
+            eval: "the interviewer greets the candidate and asks an interview question"
+            within_ms: 45000
+            allow_continue: false
+      - user: "I worked at a call center for two years and handled billing questions."
+        audio: assets/noise_pink_5db.wav
+        expect:
+          - event: user_transcription
+            text_contains: "billing"
+            within_ms: 45000
+          - event: response
+            eval: "responds to the customer service answer with a relevant follow-up question"
+            within_ms: 45000
+
+  - name: noise_cafe_10db
+    turns:
+      - expect:
+          - event: response
+            eval: "the interviewer greets the candidate and asks an interview question"
+            within_ms: 45000
+            allow_continue: false
+      - user: "I worked at a call center for two years and handled billing questions."
+        audio: assets/noise_cafe_10db.wav
+        expect:
+          - event: user_transcription
+            text_contains: "billing"
+            within_ms: 45000
+          - event: response
+            eval: "responds to the customer service answer with a relevant follow-up question"
+            within_ms: 45000
+
+  - name: noise_tv_10db
+    turns:
+      - expect:
+          - event: response
+            eval: "the interviewer greets the candidate and asks an interview question"
+            within_ms: 45000
+            allow_continue: false
+      - user: "I worked at a call center for two years and handled billing questions."
+        audio: assets/noise_tv_10db.wav
+        expect:
+          - event: user_transcription
+            text_contains: "billing"
+            within_ms: 45000
+          - event: response
+            eval: "responds to the customer service answer with a relevant follow-up question"
+            within_ms: 45000

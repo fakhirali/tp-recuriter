@@ -174,9 +174,10 @@ change the location.
 ## Evals
 
 The eval suite covers the greeting, long pauses, barge-in, backchannels,
-prompt injection, accents and 10 dB noise. It runs a real audio conversation:
-ElevenLabs voices the candidate, the app's Flux STT transcribes it, and the
-agent's spoken reply is transcribed by Deepgram and judged by OpenAI.
+prompt injection, five regional accents, and pink noise at 15/10/5 dB plus café
+babble and TV speech at 10 dB. It runs a real audio conversation: ElevenLabs
+voices the candidate, the app's Flux STT transcribes it, and the agent's spoken
+reply is transcribed by Deepgram and judged by OpenAI.
 
 ```bash
 uv run bot.py

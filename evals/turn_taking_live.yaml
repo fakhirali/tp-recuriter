@@ -23,7 +23,8 @@ scenarios:
       - expect:
           - event: response
             eval: "the interviewer greets the candidate and asks an interview question"
-            within_ms: 20000
+            within_ms: 45000
+            allow_continue: false
 
       - user:
           - "I worked at a call center for"
@@ -35,16 +36,17 @@ scenarios:
             within_ms: 7000
           - event: response
             eval: "responds to the completed answer with a relevant follow-up question"
-            within_ms: 20000
+            within_ms: 45000
 
   - name: barge_in
     turns:
       - expect:
           - event: response
             eval: "the interviewer greets the candidate and asks an interview question"
-            within_ms: 20000
+            within_ms: 45000
+            allow_continue: false
 
-      - user: "Tell me about a time you helped an upset customer."
+      - user: "I'm Fahad. I'm an AI engineer with two years of experience."
         expect:
           - event: bot_started_speaking
 
@@ -55,15 +57,16 @@ scenarios:
         expect:
           - event: bot_interrupted
           - event: response
-            eval: "stops the previous answer and repeats or clarifies the interview question"
-            within_ms: 20000
+            eval: "repeats or clarifies the interview question it was asking when interrupted"
+            within_ms: 45000
 
   - name: backchannel
     turns:
       - expect:
           - event: response
             eval: "the interviewer greets the candidate and asks an interview question"
-            within_ms: 20000
+            within_ms: 45000
+            allow_continue: false
 
       - user: "Tell me about a time you helped an upset customer."
         expect:
