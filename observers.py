@@ -7,9 +7,14 @@ from loguru import logger
 from pipecat.frames.frames import (
     BotStartedSpeakingFrame,
     BotStoppedSpeakingFrame,
+    LLMFullResponseEndFrame,
+    LLMFullResponseStartFrame,
+    LLMTextFrame,
     TranscriptionFrame,
 )
 from pipecat.observers.base_observer import BaseObserver, FramePushed
+
+from transcript import CallRecord
 
 
 class CandidateTranscriptObserver(BaseObserver):
@@ -21,8 +26,9 @@ class CandidateTranscriptObserver(BaseObserver):
     directly.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, record: CallRecord | None = None) -> None:
         super().__init__(observe_every_push=False)
+        self._record = record
 
     async def on_push_frame(self, data: FramePushed) -> None:
         frame = data.frame
@@ -30,6 +36,30 @@ class CandidateTranscriptObserver(BaseObserver):
             text = " ".join(frame.text.split())
             if text:
                 logger.info(f"[candidate] {text}")
+                if self._record:
+                    self._record.add_candidate(text, frame.result)
+
+
+class CallTranscriptObserver(BaseObserver):
+    """Record both sides of a cascaded call for post-call scoring."""
+
+    def __init__(self, record: CallRecord) -> None:
+        super().__init__(observe_every_push=False)
+        self._record = record
+        self._reply: list[str] = []
+
+    async def on_push_frame(self, data: FramePushed) -> None:
+        frame = data.frame
+
+        if isinstance(frame, TranscriptionFrame):
+            self._record.add_candidate(frame.text, frame.result)
+        elif isinstance(frame, LLMFullResponseStartFrame):
+            self._reply = []
+        elif isinstance(frame, LLMTextFrame):
+            self._reply.append(frame.text)
+        elif isinstance(frame, LLMFullResponseEndFrame):
+            self._record.add_interviewer("".join(self._reply))
+            self._reply = []
 
 
 class BotStoppedObserver(BaseObserver):

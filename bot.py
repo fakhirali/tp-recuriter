@@ -44,7 +44,8 @@ from pipecat.workers.runner import WorkerRunner
 
 from backchannel import BackchannelFluxSTTService
 from daily_room import delete_daily_room
-from observers import BotStoppedObserver, TranscriptTimingObserver
+from observers import BotStoppedObserver, CallTranscriptObserver, TranscriptTimingObserver
+from transcript import CallRecord
 
 load_dotenv()
 
@@ -67,7 +68,10 @@ SESSION_SECONDS = int(os.getenv("SESSION_SECONDS", "300"))
 END_GRACE_SECONDS = int(os.getenv("END_GRACE_SECONDS", "15"))
 
 
-async def run_bot(transport: BaseTransport, room_url: str) -> None:
+async def run_bot(
+    transport: BaseTransport, room_url: str, record: CallRecord | None = None
+) -> None:
+    record = record or CallRecord()
     stt = BackchannelFluxSTTService(
         api_key=os.environ["DEEPGRAM_API_KEY"],
         settings=DeepgramFluxSTTSettings(
@@ -159,6 +163,7 @@ async def run_bot(transport: BaseTransport, room_url: str) -> None:
             MetricsLogObserver(),
             latency,
             TranscriptTimingObserver(),
+            CallTranscriptObserver(record),
             bot_stopped,
         ],
     )
@@ -237,6 +242,7 @@ async def run_bot(transport: BaseTransport, room_url: str) -> None:
     runner = WorkerRunner(handle_sigint=False)
     await runner.add_workers(worker)
     await runner.run()
+    record.finish()
 
     # The tool path deletes the room before shutting down. If the candidate
     # left first, clean up the room here.

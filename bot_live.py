@@ -41,6 +41,7 @@ from pipecat.workers.runner import WorkerRunner
 
 from daily_room import delete_daily_room
 from observers import CandidateTranscriptObserver
+from transcript import CallRecord
 
 load_dotenv(override=True)
 
@@ -69,7 +70,10 @@ def _store_enabled() -> bool:
     return os.getenv("OPENAI_LIVE_STORE", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
-async def run_bot(transport: BaseTransport, room_url: str) -> None:
+async def run_bot(
+    transport: BaseTransport, room_url: str, record: CallRecord | None = None
+) -> None:
+    record = record or CallRecord()
     end_requested = asyncio.Event()
     bot_stopped = asyncio.Event()
 
@@ -151,6 +155,7 @@ async def run_bot(transport: BaseTransport, room_url: str) -> None:
         reply.clear()
         if text:
             logger.info(f"[chris] {text}")
+            record.add_interviewer(text)
         bot_stopped.set()
 
     worker = PipelineWorker(
@@ -160,7 +165,7 @@ async def run_bot(transport: BaseTransport, room_url: str) -> None:
             MetricsLogObserver(),
             latency,
             speech,
-            CandidateTranscriptObserver(),
+            CandidateTranscriptObserver(record),
         ],
     )
 
@@ -250,6 +255,7 @@ async def run_bot(transport: BaseTransport, room_url: str) -> None:
     runner = WorkerRunner(handle_sigint=False)
     await runner.add_workers(worker)
     await runner.run()
+    record.finish()
 
     if not ending:
         await delete_daily_room(room_url)

@@ -1,0 +1,97 @@
+"""A structured record of one practice call, used for post-call scoring."""
+
+import re
+import time
+from dataclasses import dataclass, field
+
+TURN_MARKERS = re.compile(r"[●◐○]")
+FILLERS = re.compile(r"\b(um|uh|erm|hmm|mm|mhm)\b", re.IGNORECASE)
+
+
+@dataclass
+class Turn:
+    role: str
+    text: str
+    at: float
+    words: list[dict] = field(default_factory=list)
+
+
+@dataclass
+class CallRecord:
+    started_at: float = field(default_factory=time.time)
+    ended_at: float | None = None
+    turns: list[Turn] = field(default_factory=list)
+
+    def _clean(self, text: str) -> str:
+        return " ".join(TURN_MARKERS.sub(" ", text).split())
+
+    def _add(self, role: str, text: str, words: list[dict] | None = None) -> None:
+        text = self._clean(text)
+        if text:
+            self.turns.append(Turn(role, text, time.time(), words or []))
+
+    def add_candidate(self, text: str, result: dict | None = None) -> None:
+        words = []
+        for word in (result or {}).get("words") or []:
+            if (
+                isinstance(word, dict)
+                and isinstance(word.get("start"), (int, float))
+                and isinstance(word.get("end"), (int, float))
+            ):
+                words.append(word)
+        self._add("candidate", text, words)
+
+    def add_interviewer(self, text: str) -> None:
+        self._add("interviewer", text)
+
+    def finish(self) -> None:
+        if self.ended_at is None:
+            self.ended_at = time.time()
+
+    @property
+    def candidate_turns(self) -> list[Turn]:
+        return [turn for turn in self.turns if turn.role == "candidate"]
+
+    def transcript(self) -> str:
+        return "\n".join(
+            f"{turn.role}: {turn.text}" for turn in self.turns if turn.text.strip()
+        )
+
+    def metadata(self) -> dict:
+        candidate = self.candidate_turns
+        words = sum(len(turn.text.split()) for turn in candidate)
+        duration = max(0.0, (self.ended_at or time.time()) - self.started_at)
+
+        speech_seconds = 0.0
+        gaps: list[float] = []
+        for turn in candidate:
+            if not turn.words:
+                continue
+            speech_seconds += max(0.0, turn.words[-1]["end"] - turn.words[0]["start"])
+            for previous, current in zip(turn.words, turn.words[1:]):
+                gap = current["start"] - previous["end"]
+                if gap > 0.6:
+                    gaps.append(gap)
+
+        if speech_seconds > 0:
+            words_per_minute = words / (speech_seconds / 60)
+            timing_source = "word_timestamps"
+        else:
+            words_per_minute = words / (duration / 60) if duration else 0.0
+            timing_source = "call_duration"
+
+        filler_count = sum(len(FILLERS.findall(turn.text)) for turn in candidate)
+        minutes = speech_seconds / 60 if speech_seconds > 0 else duration / 60
+
+        return {
+            "duration_seconds": round(duration, 1),
+            "candidate_turns": len(candidate),
+            "candidate_words": words,
+            "candidate_speech_seconds": round(speech_seconds, 1),
+            "words_per_minute": round(words_per_minute, 1),
+            "timing_source": timing_source,
+            "filler_count": filler_count,
+            "filler_rate_per_minute": round(filler_count / minutes, 2) if minutes else 0,
+            "long_pause_count": len(gaps),
+            "longest_pause_seconds": round(max(gaps), 2) if gaps else 0,
+        }

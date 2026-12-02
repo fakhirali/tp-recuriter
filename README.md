@@ -5,8 +5,8 @@ candidate opens a link on their phone, agrees to the recording notice, and talks
 to an AI interviewer. After the call they get feedback on fluency, pace and
 grammar, with two or three tips quoted from what they said.
 
-This repo contains the **voice interview pipeline** and a small FastHTML front
-end. Scoring and the feedback page come next.
+This repo contains the **voice interview pipeline**, a small FastHTML front end,
+and post-call scoring.
 
 ## Stack
 
@@ -109,6 +109,15 @@ Daily input -> Flux STT (+ backchannel gate) -> user aggregator
 - At five minutes the timer prompts Chris to wrap up and call the tool. If he
   does not, a fallback ends the call after `END_GRACE_SECONDS`.
 
+## Feedback
+
+When the call ends, “See your feedback” opens `/result?session_id=...`. The result
+page scores the structured transcript and timing metadata with `SCORING_MODEL`
+(default `gpt-6-luna`): Fluency, Clarity, Pace and Grammar, plus two or three
+tips with exact quotes. Clarity means how easily a listener understood the
+candidate; accent is not scored. The feedback is fetched with HTMX after the
+page loads and cached per session.
+
 ## Recording
 
 Sessions use Daily cloud-audio-only recording. The session server enables it
@@ -133,6 +142,7 @@ call; a clean candidate WAV for scoring will come from the worker later.
 | `ELEVENLABS_API_KEY` / `ELEVENLABS_VOICE_ID` | Interviewer voice (Chris, premade) |
 | `ELEVENLABS_SPEED` | Voice pace, default 1.1 |
 | `OPENAI_API_KEY` / `OPENAI_MODEL` | Interviewer LLM, default `gpt-6-luna` |
+| `SCORING_MODEL` | Post-call scoring model, default `gpt-6-luna` |
 | `OPENAI_LIVE_MODEL` / `OPENAI_LIVE_VOICE` | GPT-Live interviewer, default `gpt-live-1.1` and `meridian` |
 | `OPENAI_LIVE_BACKEND_MODEL` | Responses backend that runs `end_interview`, default `gpt-6-luna` |
 | `OPENAI_LIVE_STORE` | `true` keeps a 30-day stereo recording of the live session |
@@ -167,6 +177,7 @@ model. See `backchannel/README.md` and `THIRD_PARTY_NOTICES.md`.
 
 ## Not built yet
 
-- Post-call scoring, feedback page and retry
 - Accent fairness eval
+- Per-session cost logging
+- Call log, timing and transcript viewer at a shareable URL
 - Per-session worker isolation beyond the single-process demo

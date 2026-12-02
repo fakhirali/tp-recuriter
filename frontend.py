@@ -14,12 +14,15 @@ from pipecat.transports.daily.transport import DailyParams, DailyTransport
 from bot import SESSION_SECONDS, run_bot, setup_logging, stop_logging
 from bot_live import run_bot as run_live_bot
 from bot_live import setup_logging as setup_live_logging
+from scoring import score_interview
+from transcript import CallRecord
 
 load_dotenv()
 
 app, rt = fast_app()
 
 SESSIONS: dict[str, dict] = {}
+RESULTS: dict[str, dict] = {}
 
 # Matches the Daily room expiry, so a call that never ends cannot hold memory.
 ROOM_TTL_SECONDS = 3600
@@ -117,6 +120,23 @@ a { color: #9ec5ff; }
 .done { flex: 1; display: grid; place-content: center; justify-items: center; text-align: center; padding: 24px; }
 .done .orb { width: 92px; height: 92px; margin-bottom: 22px; }
 .done .button { width: min(320px, 100%); }
+.result-card { width: min(680px, 100%); text-align: left; }
+.result-card h1 { text-align: center; }
+.result-card > p { text-align: center; }
+.feedback { margin: 18px 0; }
+.feedback.loading { text-align: center; color: #7f8aa8; padding: 30px 0; }
+.summary { color: #dfe7ff; }
+.score-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 18px 0; }
+.score { padding: 16px; border-radius: 18px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.09); }
+.score-value { font-size: 2rem; line-height: 1; font-weight: 750; color: #9ed8ff; }
+.score h3 { margin: 6px 0 4px; font-size: 0.9rem; }
+.score .muted { margin: 0; font-size: 0.8rem; }
+.tips { margin-top: 8px; }
+.tip { border-top: 1px solid rgba(255,255,255,0.09); padding: 14px 0; }
+.tip h4 { margin: 0 0 6px; }
+.quote { color: #9ec5ff; font-style: italic; }
+.small { font-size: 0.75rem; }
+@media (max-width: 480px) { .score-grid { grid-template-columns: 1fr; } }
 [hidden] { display: none !important; }
 """
 
@@ -261,6 +281,12 @@ def end_session(session_id: str, task: asyncio.Task) -> None:
 
     if not task.cancelled() and (error := task.exception()):
         logger.opt(exception=error).error(f"Session {session_id} failed")
+
+    record = session.get("record")
+    if record:
+        record.finish()
+    RESULTS[session_id] = session
+
     stop_logging(session["log_sink"])
     logger.info(f"Ended UI session {session_id}")
 
@@ -282,7 +308,9 @@ async def start_session(mode: str):
         "Chris",
         params=DailyParams(audio_in_enabled=True, audio_out_enabled=True),
     )
-    task = asyncio.create_task(runner(transport, session["room_url"]))
+    record = CallRecord()
+    session["record"] = record
+    task = asyncio.create_task(runner(transport, session["room_url"], record))
     session["task"] = task
     session["mode"] = mode
     SESSIONS[session_id] = session
@@ -352,7 +380,8 @@ def call(session_id: str = ""):
             H1("Practice complete"),
             P("Nice work. You can try again whenever you're ready.", cls="muted"),
             P("Chris has finished the practice.", id="done-status", cls="status"),
-            A("Try again", href=index.to(), cls="button"),
+            A("See your feedback", href=result.to(session_id=session_id), cls="button"),
+            A("Try again", href=index.to(), cls="ghost", style="margin-top:10px"),
             cls="done",
             id="done",
             hidden=True,
@@ -361,6 +390,86 @@ def call(session_id: str = ""):
         title="Chris — practice interview",
         main_cls="call-shell",
     )
+
+
+def feedback_view(feedback: dict):
+    scores = feedback.get("scores") or []
+    tips = feedback.get("tips") or []
+    summary = feedback.get("summary") or "Here is what stood out."
+
+    score_cards = [
+        Div(
+            Div(f"{float(score['score']):.1f}", cls="score-value"),
+            H3(score["label"]),
+            P(score.get("note") or "", cls="muted"),
+            cls="score",
+        )
+        for score in scores
+    ]
+    tip_cards = [
+        Div(
+            H4(tip["title"]),
+            P(tip["detail"]),
+            P(f"“{tip['quote']}”", cls="quote") if tip.get("quote") else "",
+            cls="tip",
+        )
+        for tip in tips
+    ]
+
+    return Div(
+        P(summary, cls="summary"),
+        Div(*score_cards, cls="score-grid") if score_cards else "",
+        H3("What to try next") if tip_cards else "",
+        Div(*tip_cards, cls="tips") if tip_cards else "",
+        P(
+            "Based on your transcript and timing. We do not score accent.",
+            cls="muted small",
+        ),
+        cls="feedback",
+    )
+
+
+@rt
+def result(session_id: str = ""):
+    session = SESSIONS.get(session_id) or RESULTS.get(session_id)
+    if not session:
+        return Redirect(index.to())
+
+    return page(
+        Div(
+            Div(cls="orb"),
+            H1("Your practice feedback"),
+            P("Here is how you came across, with a few things to try next.", cls="muted"),
+            Div(
+                "Scoring your interview…",
+                id="feedback",
+                cls="feedback loading",
+                hx_get=score.to(session_id=session_id),
+                hx_trigger="load",
+                hx_swap="outerHTML",
+            ),
+            A("Try again", href=index.to(), cls="button"),
+            cls="card result-card",
+        ),
+        title="Your feedback",
+    )
+
+
+@rt
+async def score(session_id: str = ""):
+    session = SESSIONS.get(session_id) or RESULTS.get(session_id)
+    if not session:
+        return Div("This practice is no longer available.", cls="feedback")
+
+    if not session.get("feedback"):
+        record = session.get("record")
+        if record is None:
+            return Div("We could not find a transcript for this practice.", cls="feedback")
+        record.finish()
+        session["feedback"] = await score_interview(record)
+        logger.info(f"Scored UI session {session_id}")
+
+    return feedback_view(session["feedback"])
 
 
 @rt
