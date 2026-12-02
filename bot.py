@@ -10,9 +10,9 @@ import os
 from datetime import datetime
 from pathlib import Path
 
-import httpx
 from dotenv import load_dotenv
 from loguru import logger
+from pipecat.adapters.llm.schemas.direct_function import tool_options
 from pipecat.frames.frames import LLMRunFrame
 from pipecat.observers.loggers.metrics_log_observer import MetricsLogObserver
 from pipecat.observers.user_bot_latency_observer import UserBotLatencyObserver
@@ -26,6 +26,7 @@ from pipecat.processors.aggregators.llm_response_universal import (
 from pipecat.runner.types import DailyRunnerArguments, RunnerArguments
 from pipecat.services.deepgram.flux.stt_base import DeepgramFluxSTTSettings
 from pipecat.services.elevenlabs.tts import ElevenLabsTTSService
+from pipecat.services.llm_service import FunctionCallParams
 from pipecat.services.openai.llm import OpenAILLMService
 from pipecat.transports.base_transport import BaseTransport
 from pipecat.transports.daily.transport import DailyParams, DailyTransport
@@ -42,7 +43,8 @@ from pipecat.turns.user_turn_strategies import (
 from pipecat.workers.runner import WorkerRunner
 
 from backchannel import BackchannelFluxSTTService
-from observers import TranscriptTimingObserver
+from daily_room import delete_daily_room
+from observers import BotStoppedObserver, TranscriptTimingObserver
 
 load_dotenv()
 
@@ -56,35 +58,13 @@ Run a five-minute practice interview:
 - Never talk over the candidate. If interrupted, stop and respond to what they actually said.
 - Do not score, correct, or give feedback during the interview. Feedback comes after the call.
 - If the candidate is quiet, wait. Do not fill every pause.
-- At about five minutes, thank them, say the practice interview is complete, and say goodbye. Do not ask another question. The call ends after you say goodbye.
+- At about five minutes, thank them, say the practice interview is complete, and say goodbye. Do not ask another question.
+- When the interview is over, say a short goodbye and call end_interview in the same turn. Do not call it before you have said goodbye. The call stays up until your goodbye has played.
 
 Your replies are spoken aloud, so write only words that should be said."""
 
 SESSION_SECONDS = int(os.getenv("SESSION_SECONDS", "300"))
 END_GRACE_SECONDS = int(os.getenv("END_GRACE_SECONDS", "15"))
-
-
-async def delete_daily_room(room_url: str) -> None:
-    """Delete a room created for this session, ending the call for everyone."""
-    # An existing room supplied by the developer is not ours to delete.
-    if os.getenv("DAILY_ROOM_URL"):
-        return
-
-    room = room_url.rstrip("/").rsplit("/", 1)[-1]
-    api_key = os.getenv("DAILY_API_KEY")
-    if not room or not api_key:
-        return
-
-    api_url = os.getenv("DAILY_API_URL", "https://api.daily.co/v1")
-    try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            response = await client.delete(
-                f"{api_url}/rooms/{room}",
-                headers={"Authorization": f"Bearer {api_key}"},
-            )
-        logger.info(f"Deleted Daily room {room}: HTTP {response.status_code}")
-    except Exception as e:
-        logger.warning(f"Could not delete Daily room {room}: {e}")
 
 
 async def run_bot(transport: BaseTransport, room_url: str) -> None:
@@ -113,7 +93,22 @@ async def run_bot(transport: BaseTransport, room_url: str) -> None:
         ),
     )
 
-    context = LLMContext()
+    end_requested = asyncio.Event()
+    bot_stopped = BotStoppedObserver()
+
+    @tool_options(cancel_on_interruption=False)
+    async def end_interview(params: FunctionCallParams):
+        """End the practice interview after saying goodbye.
+
+        Use this only when the interview is over and you have just said a short
+        goodbye.
+        """
+        logger.info("end_interview called")
+        bot_stopped.stopped.clear()
+        await params.result_callback(None)
+        end_requested.set()
+
+    context = LLMContext(tools=[end_interview])
     user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
         context,
         user_params=LLMUserAggregatorParams(
@@ -123,7 +118,9 @@ async def run_bot(transport: BaseTransport, room_url: str) -> None:
             # the candidate has paused mid-thought.
             user_turn_strategies=FilterIncompleteUserTurnStrategies(
                 config=UserTurnCompletionConfig(
-                    instructions=USER_TURN_COMPLETION_INSTRUCTIONS,
+                    instructions=USER_TURN_COMPLETION_INSTRUCTIONS
+                    + "\n- A reply can be ● and a tool call together: when you say goodbye, "
+                    "write ● and your goodbye, then call end_interview in the same response.",
                     incomplete_short_timeout=4.0,
                     incomplete_long_timeout=8.0,
                 )
@@ -157,31 +154,57 @@ async def run_bot(transport: BaseTransport, room_url: str) -> None:
     worker = PipelineWorker(
         pipeline,
         params=PipelineParams(enable_metrics=True, enable_usage_metrics=True),
-        observers=[MetricsLogObserver(), latency, TranscriptTimingObserver()],
+        observers=[
+            MetricsLogObserver(),
+            latency,
+            TranscriptTimingObserver(),
+            bot_stopped,
+        ],
     )
 
     started = False
     ending = False
     session_task: asyncio.Task | None = None
 
-    async def end_session() -> None:
+    async def finish_call() -> None:
         nonlocal ending
-        await asyncio.sleep(SESSION_SECONDS)
-        logger.info("Time is up; asking the interviewer to wrap up")
-        context.add_message(
-            {
-                "role": "developer",
-                "content": "Time is up. Thank the candidate and end the practice interview now.",
-            }
-        )
-        await worker.queue_frames([LLMRunFrame()])
+        await end_requested.wait()
 
-        # Let the goodbye finish playing before ending the room.
-        await asyncio.sleep(END_GRACE_SECONDS)
+        # The tool can run before the farewell has been spoken, or alongside
+        # it. Wait for the bot to finish the sentence before closing the room.
+        try:
+            await asyncio.wait_for(bot_stopped.stopped.wait(), timeout=10)
+        except TimeoutError:
+            logger.warning("Goodbye did not finish within 10s; ending anyway")
+
+        await asyncio.sleep(1)
         ending = True
         logger.info("Ending the call")
         await delete_daily_room(room_url)
         await worker.cancel()
+
+    finish_task = asyncio.create_task(finish_call())
+
+    async def end_session() -> None:
+        await asyncio.sleep(SESSION_SECONDS)
+        if ending:
+            return
+        logger.info("Time is up; asking the interviewer to wrap up")
+        context.add_message(
+            {
+                "role": "developer",
+                "content": "Time is up. Thank the candidate, say goodbye, and call end_interview now.",
+            }
+        )
+        await worker.queue_frames([LLMRunFrame()])
+
+        # The model should call end_interview. If it doesn't, end anyway.
+        try:
+            await asyncio.wait_for(end_requested.wait(), timeout=END_GRACE_SECONDS)
+        except TimeoutError:
+            logger.warning("end_interview was not called; ending the call")
+            bot_stopped.stopped.clear()
+            end_requested.set()
 
     @transport.event_handler("on_client_connected")
     async def on_client_connected(transport, client):
@@ -205,8 +228,9 @@ async def run_bot(transport: BaseTransport, room_url: str) -> None:
         if ending:
             return
         logger.info("Candidate disconnected")
-        if session_task and not session_task.done():
-            session_task.cancel()
+        for task in (session_task, finish_task):
+            if task and not task.done():
+                task.cancel()
         await worker.cancel()
 
     runner = WorkerRunner(handle_sigint=False)

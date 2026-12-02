@@ -5,8 +5,8 @@ candidate opens a link on their phone, agrees to the recording notice, and talks
 to an AI interviewer. After the call they get feedback on fluency, pace and
 grammar, with two or three tips quoted from what they said.
 
-This repo currently contains the **voice interview pipeline**. The FastHTML
-client, scoring and feedback page come next.
+This repo contains the **voice interview pipeline** and a small FastHTML front
+end. Scoring and the feedback page come next.
 
 ## Stack
 
@@ -30,6 +30,24 @@ uv run bot.py --transport daily
 `bot.py` uses Pipecat's runner, which creates a Daily room and prints the URL to
 open. To use an existing room, set `DAILY_ROOM_URL` and `DAILY_TOKEN`.
 
+### Front end
+
+`frontend.py` is a minimal FastHTML app: consent page, one button, then the
+Daily call in an iframe. It creates the room and starts the bot in the same
+process.
+
+```bash
+uv run frontend.py
+# or: uv run uvicorn frontend:app --host 0.0.0.0 --port 8000
+```
+
+Open `http://localhost:8000`. FastHTML creates the room, starts the worker, and
+shows the call. The page polls `/status` and switches to “Practice complete”
+when the bot ends the room.
+
+Do not set `DAILY_ROOM_URL` when using this page: it is designed to create and
+delete a fresh room per session.
+
 ### Live-model variant
 
 `bot_live.py` runs the same interview on GPT-Live-1.1 alone: the model does its
@@ -47,6 +65,10 @@ by default, as in the API.
 
 Each spoken turn is written to the session log as `[candidate] ...` or
 `[maya] ...`, one line per turn, alongside the Pipecat metrics.
+
+The live bot ends the call the same way as `bot.py`: at five minutes it asks for
+a goodbye, waits `END_GRACE_SECONDS`, then deletes the Daily room so the
+candidate is disconnected too.
 
 The Pipecat init skill is a local development aid, not a runtime dependency, and
 is git-ignored. Reinstall it with:
@@ -71,9 +93,12 @@ Daily input -> Flux STT (+ backchannel gate) -> user aggregator
 - Interruptions, barge-in, context truncation and resampling are Pipecat
   components. The only custom logic is the interview prompt, the 5-minute
   timer, and ending the call.
-- At five minutes the interviewer says goodbye, waits 15 seconds for the audio
-  to finish, then deletes the Daily room. That ends the call for the candidate
-  too, not just the bot.
+- The interviewer has an `end_interview` tool. It says a short goodbye, calls
+  the tool in the same turn, and the tool waits for the farewell to finish
+  before deleting the Daily room. That ends the call for the candidate too, not
+  just the bot.
+- At five minutes the timer prompts Maya to wrap up and call the tool. If she
+  does not, a fallback ends the call after `END_GRACE_SECONDS`.
 
 ## Recording
 
@@ -101,7 +126,7 @@ call; a clean candidate WAV for scoring will come from the worker later.
 | `OPENAI_LIVE_MODEL` / `OPENAI_LIVE_VOICE` | GPT-Live interviewer, default `gpt-live-1.1` and API voice |
 | `OPENAI_LIVE_STORE` | `true` keeps a 30-day stereo recording of the live session |
 | `SESSION_SECONDS` | Interview length, default 300 |
-| `END_GRACE_SECONDS` | Goodbye playback time before ending the room, default 15 |
+| `END_GRACE_SECONDS` | Fallback wait if `end_interview` is not called, default 15 |
 
 ## Third-party code
 
@@ -113,8 +138,6 @@ model. See `backchannel/README.md` and `THIRD_PARTY_NOTICES.md`.
 
 ## Not built yet
 
-- FastHTML landing, consent and call page with the orb UI
-- Session creation/token endpoint and one worker per session
-- JSONL event logging and Daily cloud recording
 - Post-call scoring, feedback page and retry
 - Accent fairness eval
+- Per-session worker isolation beyond the single-process demo

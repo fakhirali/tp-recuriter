@@ -1,10 +1,47 @@
-"""Observers that write timing data to the session log."""
+"""Observers that write timing and transcript data to the session log."""
 
+import asyncio
 import time
 
 from loguru import logger
-from pipecat.frames.frames import BotStartedSpeakingFrame, TranscriptionFrame
+from pipecat.frames.frames import (
+    BotStartedSpeakingFrame,
+    BotStoppedSpeakingFrame,
+    TranscriptionFrame,
+)
 from pipecat.observers.base_observer import BaseObserver, FramePushed
+
+
+class CandidateTranscriptObserver(BaseObserver):
+    """Log each final candidate transcript as one line.
+
+    The live model pushes the final transcript of a candidate turn as a
+    ``TranscriptionFrame``. There is no STT service in that pipeline for
+    Pipecat's ``TranscriptionLogObserver`` to watch, so this observes the frame
+    directly.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(observe_every_push=False)
+
+    async def on_push_frame(self, data: FramePushed) -> None:
+        frame = data.frame
+        if isinstance(frame, TranscriptionFrame):
+            text = " ".join(frame.text.split())
+            if text:
+                logger.info(f"[candidate] {text}")
+
+
+class BotStoppedObserver(BaseObserver):
+    """Set an event the next time the bot finishes speaking."""
+
+    def __init__(self) -> None:
+        super().__init__(observe_every_push=False)
+        self.stopped = asyncio.Event()
+
+    async def on_push_frame(self, data: FramePushed) -> None:
+        if isinstance(data.frame, BotStoppedSpeakingFrame):
+            self.stopped.set()
 
 
 class TranscriptTimingObserver(BaseObserver):
