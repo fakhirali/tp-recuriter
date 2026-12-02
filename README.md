@@ -135,6 +135,24 @@ call; a clean candidate WAV for scoring will come from the worker later.
 | `SESSION_SECONDS` | Interview length, default 300 |
 | `END_GRACE_SECONDS` | Fallback wait if `end_interview` is not called, default 15 |
 
+## Deployment
+
+Production runs on a GCP VM (`e2-small`, Debian 12, Docker Compose) behind Caddy
+at **https://tp.finityalpha.com**, with a static IP and Let's Encrypt.
+
+- `Dockerfile` — Python 3.14 slim, dependencies from `uv.lock`
+- `compose.yaml` — app + Caddy; `.env` is read at runtime and excluded from the image
+- `Caddyfile` — HTTPS, HSTS, and the `microphone=(self)` policy the call page needs
+- `deploy.sh` — copies the working tree to the VM and rebuilds (`GCP_PROJECT` required)
+- `GET /health` — liveness plus the number of active sessions
+
+```bash
+GCP_PROJECT=your-project ./deploy.sh
+```
+
+Each session writes `logs/<room>-<timestamp>.log` inside the container, bind-mounted
+to the same path on the host. Container stdout is capped at 10 MB × 3.
+
 ## Third-party code
 
 `backchannel/` is copied from

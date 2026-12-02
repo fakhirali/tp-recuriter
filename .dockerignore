@@ -1,0 +1,11 @@
+.venv
+.git
+.agents
+.env
+.env.*
+logs
+__pycache__
+**/__pycache__
+.ruff_cache
+.vscode
+*.pyc
