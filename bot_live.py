@@ -4,8 +4,8 @@ Unlike `bot.py` there is no separate STT, TTS or turn detector: the live model
 takes the candidate's audio and returns spoken audio inside one full-duplex
 session, decides when a turn is finished, and handles being interrupted itself.
 The only custom pieces here are the interview prompt, the session timer, a small
-transcript observer that writes each spoken turn to the session log, and ending
-the call when time is up.
+transcript observer that writes each spoken turn to the session log, and the
+end_interview tool that closes the call.
 
 Run it like the cascaded bot:
 
@@ -21,6 +21,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 from loguru import logger
+from pipecat.adapters.llm.schemas.direct_function import tool_options
 from pipecat.frames.frames import LLMRunFrame
 from pipecat.observers.bot_speech_observer import BotSpeechObserver
 from pipecat.observers.loggers.metrics_log_observer import MetricsLogObserver
@@ -30,8 +31,10 @@ from pipecat.pipeline.worker import PipelineParams, PipelineWorker
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.aggregators.llm_response_universal import LLMContextAggregatorPair
 from pipecat.runner.types import DailyRunnerArguments, RunnerArguments
+from pipecat.services.llm_service import FunctionCallParams
 from pipecat.services.openai.live import events as live_events
 from pipecat.services.openai.live.llm import OpenAILiveLLMService
+from pipecat.services.openai.responses.llm import OpenAIResponsesLLMService
 from pipecat.transports.base_transport import BaseTransport
 from pipecat.transports.daily.transport import DailyParams, DailyTransport
 from pipecat.workers.runner import WorkerRunner
@@ -52,7 +55,8 @@ Run a five-minute practice interview:
 - Never talk over the candidate. If interrupted, stop and respond to what they actually said.
 - Do not score, correct, or give feedback during the interview. Feedback comes after the call.
 - If the candidate is quiet, wait. Do not fill every pause.
-- At about five minutes, thank them, say the practice interview is complete, and say goodbye. Do not ask another question. The call ends after you say goodbye.
+- At about five minutes, thank them, say the practice interview is complete, and say goodbye. Do not ask another question.
+- You handle the conversation. The backend has a tool that ends the call. After you say your final goodbye, you must ask the backend to end the call. That is the only time you use the backend.
 
 Your replies are spoken aloud, so write only words that should be said."""
 
@@ -66,6 +70,21 @@ def _store_enabled() -> bool:
 
 
 async def run_bot(transport: BaseTransport, room_url: str) -> None:
+    end_requested = asyncio.Event()
+    bot_stopped = asyncio.Event()
+
+    @tool_options(cancel_on_interruption=False)
+    async def end_interview(params: FunctionCallParams):
+        """End the practice interview after saying goodbye.
+
+        Use this only when the interview is over and the interviewer has just
+        said a short goodbye.
+        """
+        logger.info("end_interview called")
+        bot_stopped.clear()
+        await params.result_callback(None)
+        end_requested.set()
+
     llm = OpenAILiveLLMService(
         api_key=os.environ["OPENAI_API_KEY"],
         settings=OpenAILiveLLMService.Settings(
@@ -78,13 +97,23 @@ async def run_bot(transport: BaseTransport, room_url: str) -> None:
             # left channel, interviewer on the right.
             store=_store_enabled(),
         ),
-        # The interview is conversation only, so there are no tools and no
-        # reasoning backend to delegate to. A delegated request is declined
-        # and the model carries on with the conversation.
-        delegation=None,
+        # The live model cannot call functions itself: it hands work to a
+        # backend, and OpenAI's Responses API runs that backend. The backend
+        # sees end_interview in the session tools and calls it when the
+        # interviewer has said goodbye.
+        delegation=OpenAILiveLLMService.ResponsesDelegation(
+            settings=OpenAIResponsesLLMService.Settings(
+                model=os.getenv("OPENAI_LIVE_BACKEND_MODEL", "gpt-6-luna"),
+                system_instruction=(
+                    "You are the backend for a five-minute practice interview. When "
+                    "the interviewer has just said goodbye to end the interview, call "
+                    "end_interview. For any other delegated request, do nothing."
+                ),
+            ),
+        ),
     )
 
-    context = LLMContext()
+    context = LLMContext(tools=[end_interview])
     # The service proposes turn boundaries from the API's transcript turns, and
     # the aggregator pair resolves them without broadcasting interruptions: the
     # live model handles being talked over itself.
@@ -122,6 +151,7 @@ async def run_bot(transport: BaseTransport, room_url: str) -> None:
         reply.clear()
         if text:
             logger.info(f"[chris] {text}")
+        bot_stopped.set()
 
     worker = PipelineWorker(
         pipeline,
@@ -138,9 +168,31 @@ async def run_bot(transport: BaseTransport, room_url: str) -> None:
     ending = False
     end_task: asyncio.Task | None = None
 
-    async def end_session() -> None:
+    async def finish_call() -> None:
         nonlocal ending
+        await end_requested.wait()
+
+        # The tool can run before the farewell has been spoken, or alongside
+        # it. Wait for the bot to finish the sentence before closing the room.
+        try:
+            await asyncio.wait_for(bot_stopped.wait(), timeout=10)
+        except TimeoutError:
+            logger.warning("Goodbye did not finish within 10s; ending anyway")
+
+        await asyncio.sleep(1)
+        ending = True
+        logger.info("Ending the call")
+        await delete_daily_room(room_url)
+        # EndFrame drains in-flight frames and lets the live service close its
+        # session (which finalizes a stored recording) instead of cutting it off.
+        await worker.stop_when_done()
+
+    finish_task = asyncio.create_task(finish_call())
+
+    async def end_session() -> None:
         await asyncio.sleep(SESSION_SECONDS)
+        if ending:
+            return
         logger.info("Time is up; asking the interviewer to wrap up")
         # The session is continuous, so the wrap-up is an appended instruction
         # rather than a new context message: messages added after session start
@@ -150,22 +202,22 @@ async def run_bot(transport: BaseTransport, room_url: str) -> None:
                 live_events.SessionInstructionsAppendEvent(
                     delegation_id=None,
                     content=(
-                        "Time is up. Thank the candidate, say the practice interview is "
-                        "complete, and say goodbye. Do not ask another question."
+                        "Time is up. Say your final goodbye now, then ask the backend "
+                        "to end the call. This is the only way the call ends."
                     ),
                 )
             )
         except Exception as e:
             logger.warning(f"Could not send the wrap-up instruction: {e}")
 
-        # Let the goodbye finish playing, then close the room for everyone.
-        await asyncio.sleep(END_GRACE_SECONDS)
-        ending = True
-        logger.info("Ending the call")
-        await delete_daily_room(room_url)
-        # EndFrame drains in-flight frames and lets the live service close its
-        # session (which finalizes a stored recording) instead of cutting it off.
-        await worker.stop_when_done()
+        # The backend should call end_interview. If it doesn't, end anyway. The
+        # bot stopped speaking at some point during the grace period, so let
+        # finish_call close without waiting for another stop.
+        try:
+            await asyncio.wait_for(end_requested.wait(), timeout=END_GRACE_SECONDS)
+        except TimeoutError:
+            logger.warning("end_interview was not called; ending the call")
+            end_requested.set()
 
     @transport.event_handler("on_client_connected")
     async def on_client_connected(transport, client):
@@ -189,9 +241,10 @@ async def run_bot(transport: BaseTransport, room_url: str) -> None:
         if ending:
             return
         logger.info("Candidate disconnected")
-        if end_task is not None:
-            end_task.cancel()
-            end_task = None
+        for task in (end_task, finish_task):
+            if task and not task.done():
+                task.cancel()
+        end_task = None
         await worker.cancel()
 
     runner = WorkerRunner(handle_sigint=False)

@@ -73,8 +73,11 @@ Each spoken turn is written to the session log as `[candidate] ...` or
 `[chris] ...`, one line per turn, alongside the Pipecat metrics.
 
 The live bot ends the call the same way as `bot.py`: at five minutes it asks for
-a goodbye, waits `END_GRACE_SECONDS`, then deletes the Daily room so the
-candidate is disconnected too.
+a goodbye, and the model hands off to its Responses backend, which calls
+`end_interview`. The bot waits for the farewell to finish, then deletes the
+Daily room so the candidate is disconnected too. If the tool is never called,
+`END_GRACE_SECONDS` ends the call anyway. `OPENAI_LIVE_BACKEND_MODEL` picks the
+backend that runs the tool, default `gpt-6-luna`.
 
 The Pipecat init skill is a local development aid, not a runtime dependency, and
 is git-ignored. Reinstall it with:
@@ -131,6 +134,7 @@ call; a clean candidate WAV for scoring will come from the worker later.
 | `ELEVENLABS_SPEED` | Voice pace, default 1.1 |
 | `OPENAI_API_KEY` / `OPENAI_MODEL` | Interviewer LLM, default `gpt-6-luna` |
 | `OPENAI_LIVE_MODEL` / `OPENAI_LIVE_VOICE` | GPT-Live interviewer, default `gpt-live-1.1` and `meridian` |
+| `OPENAI_LIVE_BACKEND_MODEL` | Responses backend that runs `end_interview`, default `gpt-6-luna` |
 | `OPENAI_LIVE_STORE` | `true` keeps a 30-day stereo recording of the live session |
 | `SESSION_SECONDS` | Interview length, default 300 |
 | `END_GRACE_SECONDS` | Fallback wait if `end_interview` is not called, default 15 |
