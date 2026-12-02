@@ -21,6 +21,24 @@ Use the script rather than the `pipecat` console command: `python -m
 pipecat.evals` keeps the repo root importable, so the `eval_support.*`
 factories resolve.
 
+## Recordings and history
+
+`run.sh` records every `run` by default and puts each invocation in its own
+timestamped folder:
+
+```text
+recordings/evals/20261203-012345/
+  interview_smoke__greeting_and_intro.wav
+logs/evals/20261203-012345/
+  run.log
+  interview_smoke__greeting_and_intro.eval.log
+```
+
+The WAV is the conversation audio, with the candidate and Chris mixed. The
+files are ignored by git, so they stay local and accumulate across runs. Set
+`EVAL_RECORD_DIR` or `EVAL_LOGS_DIR` to change the roots, or pass
+`--record-dir` / `--logs-dir` explicitly.
+
 ## What the first eval checks
 
 1. The agent speaks first, greets the candidate, and asks an interview question.

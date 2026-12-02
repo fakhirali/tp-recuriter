@@ -180,7 +180,9 @@ uv run bot.py
 ```
 
 The script uses `python -m pipecat.evals` so the repo root is importable for
-the scenario's `eval_support.*` factories. See `evals/README.md` for details.
+the scenario's `eval_support.*` factories. Each run is recorded by default to
+`recordings/evals/<timestamp>/`, with its logs in `logs/evals/<timestamp>/`.
+See `evals/README.md` for details.
 
 ## Recording
 
