@@ -165,6 +165,23 @@ usage, transcript, and the raw Pipecat log.
 The archive lives on disk, so it survives restarts. Set `CALL_ARCHIVE_DIR` to
 change the location.
 
+## Evals
+
+The first Pipecat Eval is `evals/interview_smoke.yaml`. It runs a real audio
+conversation: ElevenLabs voices the candidate, the app's Flux STT transcribes
+it, and the agent's spoken reply is transcribed by Deepgram and judged by
+OpenAI. It checks the greeting, the first question, and the handoff after the
+candidate introduces themselves.
+
+```bash
+uv run bot.py
+# in another terminal
+./evals/run.sh run evals/interview_smoke.yaml -v
+```
+
+The script uses `python -m pipecat.evals` so the repo root is importable for
+the scenario's `eval_support.*` factories. See `evals/README.md` for details.
+
 ## Recording
 
 Sessions use Daily cloud-audio-only recording. The session server enables it
@@ -197,6 +214,8 @@ call; a clean candidate WAV for scoring will come from the worker later.
 | `END_GRACE_SECONDS` | Fallback wait if `end_interview` is not called, default 15 |
 | `ADMIN_TOKEN` | Private call-viewer token; URL is `/admin/calls/<token>` |
 | `CALL_ARCHIVE_DIR` | Finished-call archive, default `logs/calls` |
+| `EVAL_JUDGE_MODEL` | Pipecat Evals judge, default `gpt-6-luna` |
+| `EVAL_CANDIDATE_VOICE_ID` | Eval caller voice; defaults to `ELEVENLABS_VOICE_ID` |
 
 ## Deployment
 

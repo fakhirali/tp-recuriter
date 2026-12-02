@@ -11,6 +11,7 @@ import os
 from dotenv import load_dotenv
 from loguru import logger
 from pipecat.adapters.llm.schemas.direct_function import tool_options
+from pipecat.evals.transport import EvalTransportParams
 from pipecat.frames.frames import EndWorkerFrame, LLMRunFrame
 from pipecat.observers.loggers.metrics_log_observer import MetricsLogObserver
 from pipecat.observers.user_bot_latency_observer import UserBotLatencyObserver
@@ -21,13 +22,14 @@ from pipecat.processors.aggregators.llm_response_universal import (
     LLMContextAggregatorPair,
     LLMUserAggregatorParams,
 )
-from pipecat.runner.types import DailyRunnerArguments, RunnerArguments
+from pipecat.runner.types import RunnerArguments
+from pipecat.runner.utils import create_transport
 from pipecat.services.deepgram.flux.stt_base import DeepgramFluxSTTSettings
 from pipecat.services.elevenlabs.tts import ElevenLabsTTSService
 from pipecat.services.llm_service import FunctionCallParams
 from pipecat.services.openai.llm import OpenAILLMService
 from pipecat.transports.base_transport import BaseTransport
-from pipecat.transports.daily.transport import DailyParams, DailyTransport
+from pipecat.transports.daily.transport import DailyParams
 from pipecat.turns.user_mute import MuteUntilFirstBotCompleteUserMuteStrategy
 from pipecat.turns.user_turn_completion import (
     USER_TURN_COMPLETION_INSTRUCTIONS,
@@ -67,9 +69,20 @@ Your replies are spoken aloud, so write only words that should be said."""
 SESSION_SECONDS = int(os.getenv("SESSION_SECONDS", "300"))
 END_GRACE_SECONDS = int(os.getenv("END_GRACE_SECONDS", "15"))
 
+TRANSPORT_PARAMS = {
+    "daily": lambda: DailyParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+    ),
+    "eval": lambda: EvalTransportParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+    ),
+}
+
 
 async def run_bot(
-    transport: BaseTransport, room_url: str, record: CallRecord | None = None
+    transport: BaseTransport, room_url: str | None, record: CallRecord | None = None
 ) -> None:
     record = record or CallRecord()
     stt = BackchannelFluxSTTService(
@@ -226,7 +239,8 @@ async def run_bot(
     await runner.add_workers(worker)
     await runner.run()
     record.finish()
-    await delete_daily_room(room_url)
+    if room_url:
+        await delete_daily_room(room_url)
 
 
 def setup_logging(room_url: str) -> LogSink:
@@ -240,27 +254,19 @@ def stop_logging(sink: LogSink | int | None) -> None:
 
 
 async def bot(runner_args: RunnerArguments) -> None:
-    match runner_args:
-        case DailyRunnerArguments():
-            setup_logging(runner_args.room_url)
-            logger.info(f"Daily room: {runner_args.room_url}")
-            transport = DailyTransport(
-                runner_args.room_url,
-                runner_args.token,
-                "Chris",
-                params=DailyParams(
-                    audio_in_enabled=True,
-                    audio_out_enabled=True,
-                ),
-            )
-        case _:
-            raise ValueError(f"Unsupported runner arguments: {type(runner_args)}")
+    room_url = getattr(runner_args, "room_url", None)
+    if room_url:
+        setup_logging(room_url)
+        logger.info(f"Daily room: {room_url}")
 
+    transport = await create_transport(runner_args, TRANSPORT_PARAMS)
     record = CallRecord()
-    await run_bot(transport, runner_args.room_url, record)
-    # The UI scores and costs the call itself. Direct CLI runs log the
-    # interview cost here.
-    log_call_cost(record, "cascade")
+    await run_bot(transport, room_url, record)
+
+    # Eval runs are development calls, not production sessions; keep them out
+    # of the per-call cost ledger.
+    if room_url:
+        log_call_cost(record, "cascade")
 
 
 if __name__ == "__main__":

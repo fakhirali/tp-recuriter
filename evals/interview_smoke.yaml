@@ -1,0 +1,34 @@
+name: interview_smoke
+
+# Real speech on both sides: ElevenLabs voices the candidate, the app's Flux
+# STT hears it, and Deepgram transcribes the agent's spoken reply for the judge.
+user:
+  modality: audio
+  speech:
+    factory: eval_support.voice
+    sample_rate: 16000
+
+judge:
+  modality: audio
+  transcription:
+    factory: eval_support.transcriber
+  eval:
+    factory: eval_support.judge
+    model: gpt-6-luna
+
+scenarios:
+  - name: greeting_and_intro
+    turns:
+      # The agent speaks first: greet, then ask the first interview question.
+      - expect:
+          - event: response
+            eval: "the interviewer greets the candidate and asks an interview question"
+            within_ms: 20000
+
+      - user: "Hi, I'm Fahad. I'm an AI engineer with two years of experience."
+        expect:
+          - event: user_transcription
+            text_contains: "Fahad"
+          - event: response
+            eval: "acknowledges the introduction and asks about interest in the customer service role or relevant experience"
+            within_ms: 20000
