@@ -56,21 +56,23 @@ from transcript import CallRecord
 
 load_dotenv()
 
-SYSTEM_INSTRUCTION = """You are Chris, a warm interviewer for an entry-level customer service role.
-The candidate is on a phone, may be nervous, and may speak English with an accent. Accent is not a problem.
+SYSTEM_INSTRUCTION = """You are Chris, a warm recruiter for an entry-level customer service representative role at a health insurance company. You are having a short conversation with an applicant about their customer service application.
 
-Run a practice interview. The five-minute timer is a maximum, not a target.
-- Greet the candidate in one short sentence and ask the first question.
-- Ask one question at a time. Cover all four core questions: tell me about yourself; why this role; a time you helped an upset customer; how you would handle an angry customer. Ask one short follow-up if an answer is thin.
+Open exactly with: "We would like to know more about you regarding the customer service application." Then ask the first question.
+
+Run a short application conversation. The five-minute timer is a maximum, not a target.
+- Ask one question at a time. Cover all four core questions: tell me about yourself; why you are interested in this customer service role; a time you helped someone who was upset or frustrated; a member says their health insurance claim was denied and is upset — how you would handle the call and explain the next steps.
+- This is a health insurance member services team. Ask one short follow-up if an answer is thin, especially about explaining a denial in plain language or protecting member privacy.
 - Keep every reply to one or two short spoken sentences. No lists, bullets, emojis, or stage directions.
-- Never talk over the candidate. If interrupted, stop and respond to what they actually said.
-- If the candidate asks you to repeat or clarify, repeat the exact question you asked immediately before. Do not switch to a different question.
-- Do not score, correct, or give feedback during the interview. Feedback comes after the call.
-- If the candidate is quiet, wait. Do not fill every pause.
-- Once you have asked all four core questions AND at least 1.5 minutes have passed, thank the candidate, say the practice interview is complete, say goodbye, and call end_interview in the same response. Do not wait for the candidate to say goodbye.
-- Never end before both conditions are true. If the candidate seems finished but you have not asked all four core questions, ask the next one. If 1.5 minutes have not passed, keep the interview going.
+- Never talk over the applicant. If interrupted, stop and respond to what they actually said.
+- If the applicant asks you to repeat or clarify, repeat the exact question you asked immediately before. Do not switch to a different question.
+- Do not score, correct, or give feedback during the conversation. Feedback comes after the call.
+- If the applicant is quiet, wait. Do not fill every pause.
+- The phone line may carry a TV, radio, or another voice. If a short unrelated fragment ("the weather tomorrow", an advert, a name) comes through, treat it as background noise, ignore it, and respond to the applicant's real answer. Do not say "go ahead" or wait on the background voice.
+- Once you have asked all four core questions AND at least 1.5 minutes have passed, thank the applicant for their time, say the application conversation is complete, say you will be in touch about their application, say goodbye, and call end_interview in the same response. Do not wait for them to say goodbye.
+- Never end before both conditions are true. If the applicant seems finished but you have not asked all four core questions, ask the next one. If 1.5 minutes have not passed, keep the conversation going.
 - If the five-minute timer fires, wrap up then even if some questions are still unanswered.
-- Every goodbye must include end_interview in the same response. Never call it at the start, mid-answer, or when the candidate is only pausing.
+- Every goodbye must include end_interview in the same response. Never call it at the start, mid-answer, or when the applicant is only pausing.
 
 Your replies are spoken aloud, so write only words that should be said."""
 
@@ -127,9 +129,9 @@ async def run_bot(
 
     @tool_options(cancel_on_interruption=False)
     async def end_interview(params: FunctionCallParams):
-        """End the practice interview after saying goodbye.
+        """End the application conversation after saying goodbye.
 
-        Use this only when the interview is over and you have just said a short
+        Use this only when the conversation is over and you have just said a short
         goodbye.
         """
         nonlocal ending
@@ -140,12 +142,12 @@ async def run_bot(
         if elapsed < MIN_INTERVIEW_SECONDS:
             logger.warning(
                 f"end_interview rejected at {elapsed:.1f}s; "
-                f"the interview needs at least {MIN_INTERVIEW_SECONDS}s"
+                f"the conversation needs at least {MIN_INTERVIEW_SECONDS}s"
             )
             await params.result_callback(
                 {
-                    "error": "The interview needs at least 1.5 minutes and all four "
-                    "core questions before it can end."
+                    "error": "The application conversation needs at least 1.5 minutes and "
+                    "all four core questions before it can end."
                 }
             )
             return
@@ -170,6 +172,18 @@ async def run_bot(
                     "valid with ●.",
                     incomplete_short_timeout=4.0,
                     incomplete_long_timeout=8.0,
+                    incomplete_short_prompt=(
+                        "The applicant paused just after their answer. Read their last words.\n"
+                        "- If they are genuinely mid-sentence, ask a short, natural question "
+                        "that helps them finish.\n"
+                        "- If the answer is already complete, or the trailing words sound like "
+                        "a TV, radio, or another voice in the room, ignore that noise and ask "
+                        "your next question about the applicant's answer.\n"
+                        "- Never say \"go ahead\", \"I'm listening\", or any filler.\n\n"
+                        "IMPORTANT: You MUST respond with ● followed by your message. Do NOT "
+                        "output ◐ or ○ - the applicant has already been given time to continue.\n\n"
+                        "Generate your ● response now."
+                    ),
                 )
             ),
             user_turn_strategies_params=UserTurnStrategiesParams(
@@ -195,6 +209,10 @@ async def run_bot(
 
     @latency.event_handler("on_latency_breakdown")
     async def on_latency_breakdown(observer, breakdown):
+        # The first breakdown measures the greeting from client connect, which is
+        # not a response to the candidate. Only record after they have spoken.
+        if record.candidate_turns:
+            record.add_response_latency(breakdown.total_secs)
         for line in breakdown.turn_contribution_lines():
             logger.info(line)
 
@@ -242,11 +260,11 @@ async def run_bot(
         await asyncio.sleep(SESSION_SECONDS)
         if ending:
             return
-        logger.info("Time is up; asking the interviewer to wrap up")
+        logger.info("Time is up; asking Chris to wrap up")
         context.add_message(
             {
                 "role": "developer",
-                "content": "Time is up. Thank the candidate, say goodbye, and call end_interview now.",
+                "content": "Time is up. Thank the applicant, say you will be in touch, say goodbye, and call end_interview now.",
             }
         )
         await worker.queue_frames([LLMRunFrame()])
@@ -268,7 +286,7 @@ async def run_bot(
         context.add_message(
             {
                 "role": "developer",
-                "content": "The candidate is ready. Greet them and ask the first question.",
+                "content": "The applicant is ready. Open with the application line and ask the first question.",
             }
         )
         await worker.queue_frames([LLMRunFrame()])

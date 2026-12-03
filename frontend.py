@@ -1,4 +1,4 @@
-"""A deliberately small FastHTML front end for the practice interview."""
+"""A deliberately small FastHTML front end for the customer service application conversation."""
 
 import asyncio
 import os
@@ -144,6 +144,10 @@ a { color: #9ec5ff; }
 .score-value { font-size: 2rem; line-height: 1; font-weight: 750; color: #9ed8ff; }
 .score h3 { margin: 6px 0 4px; font-size: 0.9rem; }
 .score .muted { margin: 0; font-size: 0.8rem; }
+.pace-badge { display: inline-block; margin-top: 7px; padding: 4px 9px; border-radius: 999px; font-size: 0.68rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; background: rgba(158,216,255,0.12); color: #9ed8ff; }
+.pace-badge.good { color: #9ef0c0; background: rgba(120,255,180,0.12); }
+.pace-badge.too-fast, .pace-badge.a-little-fast { color: #ffd27f; background: rgba(255,210,127,0.12); }
+.pace-badge.too-slow, .pace-badge.a-little-slow { color: #ffb4b4; background: rgba(255,120,120,0.12); }
 .tips { margin-top: 8px; }
 .tip { border-top: 1px solid rgba(255,255,255,0.09); padding: 14px 0; }
 .tip h4 { margin: 0 0 6px; }
@@ -196,7 +200,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
 STYLE += ADMIN_STYLE
 
 
-def page(*content, title: str = "Practice interview", main_cls: str = "container"):
+def page(*content, title: str = "Customer service application", main_cls: str = "container"):
     return (
         Title(title),
         Link(rel="icon", type="image/svg+xml", href="/static/favicon.svg"),
@@ -212,10 +216,11 @@ def landing(action, mode: str = "cascade"):
     return page(
         Div(
             Div(cls="orb"),
-            H1("Practice interview"),
+            H1("Customer service application"),
             P(
-                "A five-minute voice interview for an entry-level customer service role. "
-                "Chris asks a few questions, listens, and follows up."
+                "We would like to know more about you regarding the customer service "
+                "application. Chris asks a few questions about your experience and how "
+                "you would help health insurance members."
             ),
             P("Find a quiet spot if you can.", cls="muted"),
             P(
@@ -223,7 +228,7 @@ def landing(action, mode: str = "cascade"):
                 cls="muted",
             ),
             Form(
-                Button("Start practice interview", type="submit"),
+                Button("Tell us about you", type="submit"),
                 action=action,
                 method="post",
             ),
@@ -459,12 +464,12 @@ def call(session_id: str = ""):
             Div(
                 Div(Div(cls="orb", id="orb"), Div(cls="ring"), cls="orb-wrap"),
                 H1("Chris"),
-                P("AI interviewer", cls="role"),
+                P("Application conversation", cls="role"),
                 P("Connecting…", id="status", cls="status", aria_live="polite"),
                 cls="stage",
             ),
             Div(
-                Button("End practice", id="end", cls="ghost", type="button"),
+                Button("End conversation", id="end", cls="ghost", type="button"),
                 cls="controls",
             ),
             Button(
@@ -475,35 +480,59 @@ def call(session_id: str = ""):
         ),
         Div(
             Div(cls="orb"),
-            H1("Practice complete"),
-            P("Nice work. You can try again whenever you're ready.", cls="muted"),
-            P("Chris has finished the practice.", id="done-status", cls="status"),
+            H1("Thanks — that's everything"),
+            P("Your application conversation is complete.", cls="muted"),
+            P("Chris has finished the conversation.", id="done-status", cls="status"),
             A("See your feedback", href=result.to(session_id=session_id), cls="button"),
-            A("Try again", href=index.to(), cls="ghost", style="margin-top:10px"),
             cls="done",
             id="done",
             hidden=True,
         ),
         Script(src="/static/call.js"),
-        title="Chris — practice interview",
+        title="Chris — customer service application",
         main_cls="call-shell",
     )
 
 
-def feedback_view(feedback: dict):
+def feedback_view(feedback: dict, retry: bool = True):
     scores = feedback.get("scores") or []
     tips = feedback.get("tips") or []
     summary = feedback.get("summary") or "Here is what stood out."
+    measurements = feedback.get("measurements") or {}
+    pace_label = feedback.get("pace_label") or ""
 
-    score_cards = [
-        Div(
+    def score_card(score: dict):
+        badge = ""
+        if score.get("key") == "pace" and pace_label:
+            wpm = measurements.get("words_per_minute")
+            text = f"{pace_label} · {float(wpm):.0f} wpm" if wpm else pace_label
+            badge = Div(text, cls=f"pace-badge {pace_label.replace(' ', '-')}")
+        return Div(
             Div(f"{float(score['score']):.1f}", cls="score-value"),
             H3(score["label"]),
+            badge,
             P(score.get("note") or "", cls="muted"),
             cls="score",
         )
-        for score in scores
-    ]
+
+    score_cards = [score_card(score) for score in scores]
+    measured_bits = []
+    if measurements.get("candidate_words") is not None:
+        measured_bits.append(f"{measurements['candidate_words']} words")
+    if measurements.get("candidate_speech_seconds"):
+        measured_bits.append(f"{measurements['candidate_speech_seconds']}s speech")
+    if measurements.get("words_per_minute"):
+        measured_bits.append(f"{measurements['words_per_minute']} wpm")
+    if measurements.get("filler_count") is not None:
+        measured_bits.append(f"{measurements['filler_count']} fillers")
+    if measurements.get("long_pause_count") is not None:
+        measured_bits.append(f"{measurements['long_pause_count']} long pauses")
+    measured = (
+        P("Measured from this conversation: " + " · ".join(measured_bits), cls="muted small")
+        if measured_bits
+        else ""
+    )
+
     tip_cards = [
         Div(
             H4(tip["title"]),
@@ -516,6 +545,7 @@ def feedback_view(feedback: dict):
 
     return Div(
         P(summary, cls="summary"),
+        measured,
         Div(*score_cards, cls="score-grid") if score_cards else "",
         H3("What to try next") if tip_cards else "",
         Div(*tip_cards, cls="tips") if tip_cards else "",
@@ -523,6 +553,9 @@ def feedback_view(feedback: dict):
             "Based on your transcript and timing. We do not score accent.",
             cls="muted small",
         ),
+        A("Try again", href=index.to(), cls="button", style="margin-top:18px;")
+        if retry
+        else "",
         cls="feedback",
     )
 
@@ -536,17 +569,16 @@ def result(session_id: str = ""):
     return page(
         Div(
             Div(cls="orb"),
-            H1("Your practice feedback"),
+            H1("Your application feedback"),
             P("Here is how you came across, with a few things to try next.", cls="muted"),
             Div(
-                "Scoring your interview…",
+                "Scoring your conversation…",
                 id="feedback",
                 cls="feedback loading",
                 hx_get=score.to(session_id=session_id),
                 hx_trigger="load",
                 hx_swap="outerHTML",
             ),
-            A("Try again", href=index.to(), cls="button"),
             cls="card result-card",
         ),
         title="Your feedback",
@@ -557,7 +589,7 @@ def result(session_id: str = ""):
 async def score(session_id: str = ""):
     session = SESSIONS.get(session_id) or RESULTS.get(session_id)
     if not session:
-        return Div("This practice is no longer available.", cls="feedback")
+        return Div("This application conversation is no longer available.", cls="feedback")
 
     scoring_task = session.get("scoring_task")
     if scoring_task:
@@ -569,7 +601,7 @@ async def score(session_id: str = ""):
     if not session.get("feedback"):
         record = session.get("record")
         if record is None:
-            return Div("We could not find a transcript for this practice.", cls="feedback")
+            return Div("We could not find a transcript for this conversation.", cls="feedback")
         record.finish()
         session["feedback"] = await score_interview(record)
         logger.info(f"Scored UI session {session_id}")
@@ -601,7 +633,7 @@ async def status(session_id: str = ""):
 
 
 COST_LABELS = (
-    ("llm_usd", "Interviewer LLM"),
+    ("llm_usd", "Chris LLM"),
     ("scoring_usd", "Scoring LLM"),
     ("tts_usd", "ElevenLabs TTS"),
     ("stt_usd", "Deepgram Flux"),
@@ -650,6 +682,14 @@ def _fmt_seconds(value) -> str:
     return f"{int(total // 60)}m {int(total % 60):02d}s"
 
 
+def _fmt_latency(value) -> str:
+    """Latency needs sub-second precision; whole seconds would hide most of it."""
+    try:
+        return f"{float(value):.2f}s"
+    except (TypeError, ValueError):
+        return "—"
+
+
 def _fmt_when(value) -> str:
     if not value:
         return "—"
@@ -671,7 +711,12 @@ def _fmt_turn_time(call: dict, turn: dict) -> str:
 
 def _timing_rows(metadata: dict) -> list:
     rows = [
-        ("Call duration", _fmt_seconds(metadata.get("duration_seconds"))),
+        ("Call duration (end-to-end)", _fmt_seconds(metadata.get("duration_seconds"))),
+        ("Response latency p50", _fmt_latency(metadata.get("response_latency_p50_seconds"))),
+        ("Response latency p95", _fmt_latency(metadata.get("response_latency_p95_seconds"))),
+        ("Response latency max", _fmt_latency(metadata.get("response_latency_max_seconds"))),
+        ("Response latency average", _fmt_latency(metadata.get("response_latency_avg_seconds"))),
+        ("Measured responses", metadata.get("response_latency_count", 0)),
         ("Candidate turns", metadata.get("candidate_turns", "—")),
         ("Candidate words", metadata.get("candidate_words", "—")),
         ("Candidate speech", _fmt_seconds(metadata.get("candidate_speech_seconds"))),
@@ -689,8 +734,8 @@ def _usage_rows(call: dict) -> list:
     usage = call.get("usage") or {}
     scoring = call.get("scoring_usage") or {}
     rows = [
-        ("Interviewer prompt tokens", usage.get("llm_prompt_tokens", 0)),
-        ("Interviewer completion tokens", usage.get("llm_completion_tokens", 0)),
+        ("Chris prompt tokens", usage.get("llm_prompt_tokens", 0)),
+        ("Chris completion tokens", usage.get("llm_completion_tokens", 0)),
         ("Cached input tokens", usage.get("llm_cached_tokens", 0)),
         ("Cache-write tokens", usage.get("llm_cache_write_tokens", 0)),
         ("TTS characters", usage.get("tts_characters", 0)),
@@ -719,6 +764,7 @@ def _call_rows(calls: list[dict], token: str) -> list:
                 Td(call.get("mode", "—")),
                 Td(call.get("room_name") or "—"),
                 Td(_fmt_seconds(call.get("duration_seconds")), cls="num"),
+                Td(_fmt_latency(metadata.get("response_latency_p95_seconds")), cls="num"),
                 Td(str(metadata.get("candidate_turns", "—")), cls="num"),
                 Td(str(metadata.get("candidate_words", "—")), cls="num"),
                 Td(_fmt_money(cost.get("total_usd")), cls="num"),
@@ -740,12 +786,12 @@ def admin_calls(token: str):
 
     return _admin_page(
         Div(
-            A("← Practice app", href="/"),
+            A("← Customer service app", href="/"),
             Span("Admin", cls="muted"),
             cls="admin-nav",
         ),
         H1("Call log"),
-        P("Every finished practice call, newest first.", cls="muted"),
+        P("Every finished application conversation, newest first.", cls="muted"),
         Div(
             Div(Strong(str(len(calls))), Span("calls"), cls="admin-stat"),
             Div(Strong(_fmt_seconds(total_seconds)), Span("total time"), cls="admin-stat"),
@@ -765,6 +811,7 @@ def admin_calls(token: str):
                         Th("Mode"),
                         Th("Room"),
                         Th("Duration", cls="num"),
+                        Th("p95 latency", cls="num"),
                         Th("Turns", cls="num"),
                         Th("Words", cls="num"),
                         Th("Cost", cls="num"),
@@ -825,7 +872,7 @@ def admin_call(token: str, session_id: str):
     return _admin_page(
         Div(
             A("← All calls", href=f"/admin/calls/{token}"),
-            A("Practice app", href="/"),
+            A("Customer service app", href="/"),
             cls="admin-nav",
         ),
         H1("Call detail"),
@@ -860,7 +907,7 @@ def admin_call(token: str, session_id: str):
         Div(
             Div(
                 H2("Scores"),
-                feedback_view(feedback)
+                feedback_view(feedback, retry=False)
                 if feedback
                 else P("Scoring did not finish for this call.", cls="muted"),
                 cls="panel",

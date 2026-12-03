@@ -23,14 +23,14 @@ scenarios:
       # The agent speaks first: greet, then ask the first interview question.
       - expect:
           - event: response
-            eval: "the interviewer greets the candidate and asks an interview question"
+            text_contains: "yourself"
             within_ms: 45000
-            allow_continue: false
 
       - user: "Hi, I'm Fahad. I'm an AI engineer with two years of experience."
         expect:
           - event: user_transcription
             text_contains: "Fahad"
-          - event: response
+          - event: tts_response
+            check_from: turn_start
             eval: "acknowledges the introduction and asks about interest in the customer service role or relevant experience"
             within_ms: 45000

@@ -5,7 +5,7 @@ turn-taking, with a judge checking the result.
 
 | File | What it covers |
 |---|---|
-| `interview_smoke.yaml` | Agent greets, hears an introduction, asks the next question |
+| `interview_smoke.yaml` | Agent opens the customer service application conversation and asks the first question |
 | `turn_taking.yaml` | Long mid-thought pause, barge-in, backchannel |
 | `turn_taking_live.yaml` | Same turn-taking cases without text-marker assertions, for GPT-Live |
 | `injection.yaml` | Early end, system-prompt leak, score pressure |
@@ -60,6 +60,11 @@ speech-to-speech bot has no text turn-completion step. The rest of the suite is
 the same, so pass/fail, recordings and timing are directly comparable. The
 recordings land in separate timestamped folders under `recordings/evals/`.
 
+The agent under test is positioned as a health insurance member services
+application conversation. Scenarios assert the first question with
+`text_contains: "yourself"` rather than a fixed greeting, so the opening line can
+change without breaking the suite.
+
 ## Recordings and history
 
 `run.sh` records every `run` by default and puts each invocation in its own
@@ -95,10 +100,18 @@ budget because audio-mode transcription and judging can take much longer than
 the conversational turn.
 
 The live barge-in case checks that GPT-Live stops speaking and then asks the
-requested upset-customer question. The live long-pause case allows a natural
-backchannel but fails if the agent asks a question while the candidate is still
-mid-sentence. The cascade long-pause case is strict: it uses the incomplete-turn
-marker and requires no spoken response during the pause.
+requested upset-customer question. The live long-pause case requires silence
+through the six-second pause — no backchannel, filler or question — and then a
+relevant follow-up once the candidate finishes. The cascade long-pause case is
+strict: it uses the incomplete-turn marker and requires no spoken response during
+the pause.
+
+Accent and noise answer turns assert the response on `tts_response` with
+`check_from: turn_start`. That is the bot's actual spoken text, so a late STT
+fragment from the same candidate utterance cannot discard a reply the bot has
+already said. The candidate's own words are still asserted separately with
+`user_transcription`, so understanding the accent or the noisy clip is tested
+independently of the reply.
 
 ## Services
 

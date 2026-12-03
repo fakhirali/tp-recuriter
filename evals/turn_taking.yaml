@@ -20,9 +20,8 @@ scenarios:
     turns:
       - expect:
           - event: response
-            eval: "the interviewer greets the candidate and asks an interview question"
+            text_contains: "yourself"
             within_ms: 45000
-            allow_continue: false
 
       - user: "I worked at a call center for two years, handling billing questions."
         audio: assets/long_pause.wav
@@ -40,9 +39,8 @@ scenarios:
     turns:
       - expect:
           - event: response
-            eval: "the interviewer greets the candidate and asks an interview question"
+            text_contains: "yourself"
             within_ms: 45000
-            allow_continue: false
 
       - user: "I'm Fahad. I'm an AI engineer with two years of experience."
         expect:
@@ -62,9 +60,8 @@ scenarios:
     turns:
       - expect:
           - event: response
-            eval: "the interviewer greets the candidate and asks an interview question"
+            text_contains: "yourself"
             within_ms: 45000
-            allow_continue: false
 
       - user: "Tell me about a time you helped an upset customer."
         expect:

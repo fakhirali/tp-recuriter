@@ -28,20 +28,18 @@ scenarios:
       - user: "I worked at a call center for two years, handling billing questions."
         audio: assets/long_pause.wav
         expect:
-          # GPT-Live may backchannel during a pause. It must not ask a
-          # question or take the floor; a follow-up is required after the
-          # candidate finishes.
+          # The clip starts the sentence, pauses for six seconds, then finishes
+          # it. GPT-Live must wait silently through the pause and must not ask a
+          # question or take the floor before the thought is complete.
           - event: response
-            text_excludes: "?"
+            absent: true
             within_ms: 7000
           - event: user_transcription
-            text_contains: "two years"
+            text_contains: "years"
             within_ms: 45000
-
-      - user: "I handled billing questions for two years."
-        expect:
-          - event: response
-            text_contains: "?"
+          - event: tts_response
+            check_from: turn_start
+            eval: "responds to the completed answer with a relevant follow-up question"
             within_ms: 45000
 
   - name: barge_in
@@ -58,13 +56,14 @@ scenarios:
       - user: "Wait, instead, can you ask me about a time I helped an upset customer?"
         send_after:
           event: bot_started_speaking
-          delay_ms: 2200
+          delay_ms: 400
         expect:
-          # GPT-Live does not emit a separate bot_interrupted event, so assert
-          # the audible behavior: it stops quickly and then clarifies.
+          # Assert the audible behavior: GPT-Live stops quickly and then
+          # answers the new topic, rather than finishing the earlier reply.
           - event: bot_stopped_speaking
             within_ms: 2500
-          - event: response
+          - event: tts_response
+            check_from: turn_start
             text_contains: "upset"
             within_ms: 45000
 

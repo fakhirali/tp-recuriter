@@ -1,12 +1,17 @@
 # TPRecruiter
 
-A five-minute voice interview practice app for entry-level candidates. The
-candidate opens a link on their phone, agrees to the recording notice, and talks
-to an AI interviewer. After the call they get feedback on fluency, pace and
+A five-minute voice application conversation for an entry-level customer service
+representative role at a health insurance company. The candidate opens a link on
+their phone, agrees to the recording notice, and talks to Chris, who opens with
+“We would like to know more about you regarding the customer service
+application.” After the call they get feedback on fluency, clarity, pace and
 grammar, with two or three tips quoted from what they said.
 
-This repo contains the **voice interview pipeline**, a small FastHTML front end,
-and post-call scoring.
+Questions are specific to health insurance member services: why this role, a time
+they helped someone upset, and how they would explain a denied claim and the next
+steps in plain language while protecting member privacy. This repo contains the
+**voice application pipeline**, a small FastHTML front end, and post-call
+scoring.
 
 ## Stack
 
@@ -121,8 +126,20 @@ When the call ends, “See your feedback” opens `/result?session_id=...`. The 
 page scores the structured transcript and timing metadata with `SCORING_MODEL`
 (default `gpt-6-luna`): Fluency, Clarity, Pace and Grammar, plus two or three
 tips with exact quotes. Clarity means how easily a listener understood the
-candidate; accent is not scored. Scoring starts as soon as the bot session
-ends; the result page reads the cached result, or waits for it with HTMX.
+candidate; accent is not scored. Scoring starts as soon as the bot session ends;
+the result page reads the cached result, or waits for it with HTMX.
+
+Pace is not left to the model. It is computed from the measured words per minute
+and labelled against a fixed band: below 90 is **too slow**, 90–109 **a little
+slow**, 110–160 **good**, 161–180 **a little fast**, and above 180 **too fast**.
+The score follows the band, and the card shows the label, the measured wpm and
+the band. Fluency is capped by the measured disfluency numbers for calls with at
+least 40 candidate words: 8+ fillers/min caps it at 4, 5+ at 5, 3+ at 7, and two
+or more long pauses cap it at 7. The page also lists the measured inputs behind
+the scores: words, speech seconds, wpm, fillers and long pauses.
+
+“Try again” appears on the feedback partial after results are shown, not on the
+post-call screen, so the candidate sees their score before the option to restart.
 
 ## Call cost
 
@@ -165,8 +182,11 @@ Set `ADMIN_TOKEN` to a long random value in `.env`; without it a temporary token
 is generated at startup and logged (so the URL changes on restart). The viewer
 is not linked from any candidate page, requires the token in the path, returns
 404 for a wrong token, and sends `noindex`. It lists every call with date, mode,
-room, duration and cost. Each call opens to its scores, cost breakdown, timing,
-usage, transcript, and the raw Pipecat log.
+room, end-to-end duration, p95 response latency and cost. Each call opens to its
+scores, cost breakdown, timing, usage, transcript, and the raw Pipecat log. The
+timing block reports end-to-end call duration plus response latency p50, p95,
+max and average, computed from the user-stop-to-bot-start measurements Pipecat's
+latency observer emits for each turn.
 
 The archive lives on disk, so it survives restarts. Set `CALL_ARCHIVE_DIR` to
 change the location.

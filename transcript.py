@@ -48,6 +48,7 @@ class CallRecord:
     usage: Usage = field(default_factory=Usage)
     scoring: Usage = field(default_factory=Usage)
     cost: dict = field(default_factory=dict)
+    response_latencies: list[float] = field(default_factory=list)
 
     def _clean(self, text: str) -> str:
         return " ".join(TURN_MARKERS.sub(" ", text).split())
@@ -70,6 +71,11 @@ class CallRecord:
 
     def add_interviewer(self, text: str) -> None:
         self._add("interviewer", text)
+
+    def add_response_latency(self, seconds: float) -> None:
+        """Record one user-stop-to-bot-start latency measurement."""
+        if seconds >= 0:
+            self.response_latencies.append(round(float(seconds), 3))
 
     def finish(self) -> None:
         if self.ended_at is None:
@@ -110,6 +116,14 @@ class CallRecord:
         filler_count = sum(len(FILLERS.findall(turn.text)) for turn in candidate)
         minutes = speech_seconds / 60 if speech_seconds > 0 else duration / 60
 
+        latencies = sorted(self.response_latencies)
+
+        def percentile(value: float) -> float:
+            if not latencies:
+                return 0.0
+            index = min(len(latencies) - 1, max(0, round((value / 100) * (len(latencies) - 1))))
+            return latencies[index]
+
         return {
             "duration_seconds": round(duration, 1),
             "candidate_turns": len(candidate),
@@ -121,4 +135,11 @@ class CallRecord:
             "filler_rate_per_minute": round(filler_count / minutes, 2) if minutes else 0,
             "long_pause_count": len(gaps),
             "longest_pause_seconds": round(max(gaps), 2) if gaps else 0,
+            "response_latency_count": len(latencies),
+            "response_latency_p50_seconds": round(percentile(50), 2),
+            "response_latency_p95_seconds": round(percentile(95), 2),
+            "response_latency_max_seconds": round(max(latencies), 2) if latencies else 0,
+            "response_latency_avg_seconds": round(sum(latencies) / len(latencies), 2)
+            if latencies
+            else 0,
         }
