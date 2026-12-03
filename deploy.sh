@@ -16,6 +16,7 @@ cd "$(dirname "$0")"
 
 tar czf /tmp/tp-recruiter.tar.gz \
     --exclude=.venv --exclude=.git --exclude=.agents --exclude=logs \
+    --exclude=recordings \
     --exclude=__pycache__ --exclude=.ruff_cache --exclude=.vscode --exclude='*.pyc' .
 
 gcloud compute scp /tmp/tp-recruiter.tar.gz "$INSTANCE:/tmp/" \
