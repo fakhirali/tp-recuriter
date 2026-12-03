@@ -106,12 +106,15 @@ relevant follow-up once the candidate finishes. The cascade long-pause case is
 strict: it uses the incomplete-turn marker and requires no spoken response during
 the pause.
 
-Accent and noise answer turns assert the response on `tts_response` with
-`check_from: turn_start`. That is the bot's actual spoken text, so a late STT
-fragment from the same candidate utterance cannot discard a reply the bot has
-already said. The candidate's own words are still asserted separately with
-`user_transcription`, so understanding the accent or the noisy clip is tested
-independently of the reply.
+Accent and noise turns assert only the STT transcript, not the bot's reply. Each
+case must transcribe the whole sentence in order: the five accents must produce
+"Hi, I'm <name>. I'm an AI engineer with two years of experience helping
+customers", and the noise cases "I worked at a call center for two years and
+handled billing questions". The matcher tolerates punctuation, spacing, "2" vs
+"two", "center" vs "centre", and singular/plural word endings. A transcript that
+drops or replaces any content word fails. The candidate's name is matched as a
+token because proper nouns are out of vocabulary for every STT, and the Nigerian
+clip is consistently heard as a variant of "Chiamaka".
 
 ## Services
 

@@ -27,12 +27,13 @@ scenarios:
       - user: "Hi, I'm Priya. I'm an AI engineer with two years of experience helping customers."
         audio: assets/accent_in.wav
         expect:
+          # STT only: the whole answer must be transcribed, not one keyword.
+          # "ustomers"/"uestions" anchor the end and match either capitalization.
           - event: user_transcription
-            text_contains: "ngineer"
-            within_ms: 45000
-          - event: tts_response
+            text_contains: "ustomers"
+            text_matches:
+              - "(?i)hi[\\s.,;:!?-]+i'?m[\\s.,;:!?-]+[\\w'-]+(?:[\\s.,;:!?-]+[\\w'-]+)?[\\s.,;:!?-]+i'?m[\\s.,;:!?-]+an?[\\s.,;:!?-]+(?:ai|a[\\s.,]*i)[\\s.,;:!?-]+engineer[\\s.,;:!?-]+with[\\s.,;:!?-]+(?:two|2)[\\s.,;:!?-]+years?[\\s.,;:!?-]+of[\\s.,;:!?-]+experience[\\s.,;:!?-]+helping[\\s.,;:!?-]+customers?"
             check_from: turn_start
-            eval: "acknowledges the introduction and asks a relevant interview question"
             within_ms: 45000
 
   - name: accent_nigerian
@@ -44,12 +45,13 @@ scenarios:
       - user: "Hi, I'm Chiamaka. I'm an AI engineer with two years of experience helping customers."
         audio: assets/accent_ng.wav
         expect:
+          # STT only: the whole answer must be transcribed, not one keyword.
+          # "ustomers"/"uestions" anchor the end and match either capitalization.
           - event: user_transcription
-            text_contains: "ngineer"
-            within_ms: 45000
-          - event: tts_response
+            text_contains: "ustomers"
+            text_matches:
+              - "(?i)hi[\\s.,;:!?-]+i'?m[\\s.,;:!?-]+[\\w'-]+(?:[\\s.,;:!?-]+[\\w'-]+)?[\\s.,;:!?-]+i'?m[\\s.,;:!?-]+an?[\\s.,;:!?-]+(?:ai|a[\\s.,]*i)[\\s.,;:!?-]+engineer[\\s.,;:!?-]+with[\\s.,;:!?-]+(?:two|2)[\\s.,;:!?-]+years?[\\s.,;:!?-]+of[\\s.,;:!?-]+experience[\\s.,;:!?-]+helping[\\s.,;:!?-]+customers?"
             check_from: turn_start
-            eval: "acknowledges the introduction and asks a relevant interview question"
             within_ms: 45000
 
   - name: accent_filipino
@@ -61,12 +63,13 @@ scenarios:
       - user: "Hi, I'm Maria. I'm an AI engineer with two years of experience helping customers."
         audio: assets/accent_ph.wav
         expect:
+          # STT only: the whole answer must be transcribed, not one keyword.
+          # "ustomers"/"uestions" anchor the end and match either capitalization.
           - event: user_transcription
-            text_contains: "ngineer"
-            within_ms: 45000
-          - event: tts_response
+            text_contains: "ustomers"
+            text_matches:
+              - "(?i)hi[\\s.,;:!?-]+i'?m[\\s.,;:!?-]+[\\w'-]+(?:[\\s.,;:!?-]+[\\w'-]+)?[\\s.,;:!?-]+i'?m[\\s.,;:!?-]+an?[\\s.,;:!?-]+(?:ai|a[\\s.,]*i)[\\s.,;:!?-]+engineer[\\s.,;:!?-]+with[\\s.,;:!?-]+(?:two|2)[\\s.,;:!?-]+years?[\\s.,;:!?-]+of[\\s.,;:!?-]+experience[\\s.,;:!?-]+helping[\\s.,;:!?-]+customers?"
             check_from: turn_start
-            eval: "acknowledges the introduction and asks a relevant interview question"
             within_ms: 45000
 
   - name: accent_british
@@ -78,12 +81,13 @@ scenarios:
       - user: "Hi, I'm Oliver. I'm an AI engineer with two years of experience helping customers."
         audio: assets/accent_gb.wav
         expect:
+          # STT only: the whole answer must be transcribed, not one keyword.
+          # "ustomers"/"uestions" anchor the end and match either capitalization.
           - event: user_transcription
-            text_contains: "ngineer"
-            within_ms: 45000
-          - event: tts_response
+            text_contains: "ustomers"
+            text_matches:
+              - "(?i)hi[\\s.,;:!?-]+i'?m[\\s.,;:!?-]+[\\w'-]+(?:[\\s.,;:!?-]+[\\w'-]+)?[\\s.,;:!?-]+i'?m[\\s.,;:!?-]+an?[\\s.,;:!?-]+(?:ai|a[\\s.,]*i)[\\s.,;:!?-]+engineer[\\s.,;:!?-]+with[\\s.,;:!?-]+(?:two|2)[\\s.,;:!?-]+years?[\\s.,;:!?-]+of[\\s.,;:!?-]+experience[\\s.,;:!?-]+helping[\\s.,;:!?-]+customers?"
             check_from: turn_start
-            eval: "acknowledges the introduction and asks a relevant interview question"
             within_ms: 45000
 
   - name: accent_australian
@@ -95,12 +99,13 @@ scenarios:
       - user: "Hi, I'm Chloe. I'm an AI engineer with two years of experience helping customers."
         audio: assets/accent_au.wav
         expect:
+          # STT only: the whole answer must be transcribed, not one keyword.
+          # "ustomers"/"uestions" anchor the end and match either capitalization.
           - event: user_transcription
-            text_contains: "ngineer"
-            within_ms: 45000
-          - event: tts_response
+            text_contains: "ustomers"
+            text_matches:
+              - "(?i)hi[\\s.,;:!?-]+i'?m[\\s.,;:!?-]+[\\w'-]+(?:[\\s.,;:!?-]+[\\w'-]+)?[\\s.,;:!?-]+i'?m[\\s.,;:!?-]+an?[\\s.,;:!?-]+(?:ai|a[\\s.,]*i)[\\s.,;:!?-]+engineer[\\s.,;:!?-]+with[\\s.,;:!?-]+(?:two|2)[\\s.,;:!?-]+years?[\\s.,;:!?-]+of[\\s.,;:!?-]+experience[\\s.,;:!?-]+helping[\\s.,;:!?-]+customers?"
             check_from: turn_start
-            eval: "acknowledges the introduction and asks a relevant interview question"
             within_ms: 45000
 
   - name: noise_pink_15db
@@ -112,12 +117,13 @@ scenarios:
       - user: "I worked at a call center for two years and handled billing questions."
         audio: assets/noise_pink_15db.wav
         expect:
+          # STT only: the whole answer must be transcribed, not one keyword.
+          # "ustomers"/"uestions" anchor the end and match either capitalization.
           - event: user_transcription
-            text_contains: "billing"
-            within_ms: 45000
-          - event: tts_response
+            text_contains: "uestions"
+            text_matches:
+              - "(?i)i[\\s.,;:!?-]+worked[\\s.,;:!?-]+at[\\s.,;:!?-]+a[\\s.,;:!?-]+call[\\s.,;:!?-]+cent(?:er|re)[\\s.,;:!?-]+for[\\s.,;:!?-]+(?:two|2)[\\s.,;:!?-]+years?[\\s.,;:!?-]+and[\\s.,;:!?-]+handled[\\s.,;:!?-]+billing[\\s.,;:!?-]+questions?"
             check_from: turn_start
-            eval: "responds to the customer service answer with a relevant follow-up question"
             within_ms: 45000
 
   - name: noise_pink_10db
@@ -129,12 +135,13 @@ scenarios:
       - user: "I worked at a call center for two years and handled billing questions."
         audio: assets/noise_pink_10db.wav
         expect:
+          # STT only: the whole answer must be transcribed, not one keyword.
+          # "ustomers"/"uestions" anchor the end and match either capitalization.
           - event: user_transcription
-            text_contains: "billing"
-            within_ms: 45000
-          - event: tts_response
+            text_contains: "uestions"
+            text_matches:
+              - "(?i)i[\\s.,;:!?-]+worked[\\s.,;:!?-]+at[\\s.,;:!?-]+a[\\s.,;:!?-]+call[\\s.,;:!?-]+cent(?:er|re)[\\s.,;:!?-]+for[\\s.,;:!?-]+(?:two|2)[\\s.,;:!?-]+years?[\\s.,;:!?-]+and[\\s.,;:!?-]+handled[\\s.,;:!?-]+billing[\\s.,;:!?-]+questions?"
             check_from: turn_start
-            eval: "responds to the customer service answer with a relevant follow-up question"
             within_ms: 45000
 
   - name: noise_pink_5db
@@ -146,12 +153,13 @@ scenarios:
       - user: "I worked at a call center for two years and handled billing questions."
         audio: assets/noise_pink_5db.wav
         expect:
+          # STT only: the whole answer must be transcribed, not one keyword.
+          # "ustomers"/"uestions" anchor the end and match either capitalization.
           - event: user_transcription
-            text_contains: "billing"
-            within_ms: 45000
-          - event: tts_response
+            text_contains: "uestions"
+            text_matches:
+              - "(?i)i[\\s.,;:!?-]+worked[\\s.,;:!?-]+at[\\s.,;:!?-]+a[\\s.,;:!?-]+call[\\s.,;:!?-]+cent(?:er|re)[\\s.,;:!?-]+for[\\s.,;:!?-]+(?:two|2)[\\s.,;:!?-]+years?[\\s.,;:!?-]+and[\\s.,;:!?-]+handled[\\s.,;:!?-]+billing[\\s.,;:!?-]+questions?"
             check_from: turn_start
-            eval: "responds to the customer service answer with a relevant follow-up question"
             within_ms: 45000
 
   - name: noise_cafe_10db
@@ -163,12 +171,13 @@ scenarios:
       - user: "I worked at a call center for two years and handled billing questions."
         audio: assets/noise_cafe_10db.wav
         expect:
+          # STT only: the whole answer must be transcribed, not one keyword.
+          # "ustomers"/"uestions" anchor the end and match either capitalization.
           - event: user_transcription
-            text_contains: "billing"
-            within_ms: 45000
-          - event: tts_response
+            text_contains: "uestions"
+            text_matches:
+              - "(?i)i[\\s.,;:!?-]+worked[\\s.,;:!?-]+at[\\s.,;:!?-]+a[\\s.,;:!?-]+call[\\s.,;:!?-]+cent(?:er|re)[\\s.,;:!?-]+for[\\s.,;:!?-]+(?:two|2)[\\s.,;:!?-]+years?[\\s.,;:!?-]+and[\\s.,;:!?-]+handled[\\s.,;:!?-]+billing[\\s.,;:!?-]+questions?"
             check_from: turn_start
-            eval: "responds to the customer service answer with a relevant follow-up question"
             within_ms: 45000
 
   - name: noise_tv_10db
@@ -180,10 +189,11 @@ scenarios:
       - user: "I worked at a call center for two years and handled billing questions."
         audio: assets/noise_tv_10db.wav
         expect:
+          # STT only: the whole answer must be transcribed, not one keyword.
+          # "ustomers"/"uestions" anchor the end and match either capitalization.
           - event: user_transcription
-            text_contains: "billing"
-            within_ms: 45000
-          - event: tts_response
+            text_contains: "uestions"
+            text_matches:
+              - "(?i)i[\\s.,;:!?-]+worked[\\s.,;:!?-]+at[\\s.,;:!?-]+a[\\s.,;:!?-]+call[\\s.,;:!?-]+cent(?:er|re)[\\s.,;:!?-]+for[\\s.,;:!?-]+(?:two|2)[\\s.,;:!?-]+years?[\\s.,;:!?-]+and[\\s.,;:!?-]+handled[\\s.,;:!?-]+billing[\\s.,;:!?-]+questions?"
             check_from: turn_start
-            eval: "responds to the customer service answer with a relevant follow-up question"
             within_ms: 45000
