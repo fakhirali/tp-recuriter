@@ -27,5 +27,8 @@ gcloud compute ssh "$INSTANCE" --zone="$ZONE" --project="$GCP_PROJECT" --account
         sudo tar xzf /tmp/tp-recruiter.tar.gz -C $REMOTE_DIR
         sudo chmod 600 $REMOTE_DIR/.env
         cd $REMOTE_DIR && sudo docker compose up -d --build
+        # Caddy caches the app container's address; a rebuild gives it a new
+        # one, so restart Caddy before checking the public path.
+        sudo docker compose restart caddy
         sleep 5
         curl -fsS http://127.0.0.1/health && echo"
