@@ -225,10 +225,9 @@ async def _run_bot(
 
     @latency.event_handler("on_latency_breakdown")
     async def on_latency_breakdown(observer, breakdown):
-        # The first breakdown measures the greeting from client connect, which is
-        # not a response to the candidate. Only record after they have spoken.
-        if record.candidate_turns:
-            record.add_response_latency(breakdown.total_secs)
+        # Log the greeting breakdown, but do not record it here: this observer
+        # only opens a cycle on a VAD stop, which Flux never emits. The real
+        # per-turn latency comes from TranscriptTimingObserver below.
         for line in breakdown.turn_contribution_lines():
             logger.info(line)
 
