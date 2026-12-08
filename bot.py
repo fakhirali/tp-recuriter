@@ -45,40 +45,25 @@ from pipecat.workers.runner import WorkerRunner
 
 from backchannel import BackchannelFluxSTTService
 from costs import UsageObserver, log_call_cost
-from daily_room import delete_daily_room
+from daily_room import delete_daily_room, room_name_from_url
+from interview import is_farewell, system_instruction
 from observers import (
     BotStoppedObserver,
     CallTranscriptObserver,
     TranscriptTimingObserver,
 )
+from recordings import start_room_recording, stop_room_recording
 from session_log import LogSink, setup_session_logging, stop_session_logging
 from transcript import CallRecord
 
 load_dotenv()
 
-SYSTEM_INSTRUCTION = """You are Chris, a warm recruiter for an entry-level customer service representative role at a health insurance company. You are having a short conversation with an applicant about their customer service application.
-
-Open exactly with: "We would like to know more about you regarding the customer service application." Then ask the first question.
-
-Run a short application conversation. The five-minute timer is a maximum, not a target.
-- Ask one question at a time. Cover all four core questions: tell me about yourself; why you are interested in this customer service role; a time you helped someone who was upset or frustrated; a member says their health insurance claim was denied and is upset — how you would handle the call and explain the next steps.
-- This is a health insurance member services team. Ask one short follow-up if an answer is thin, especially about explaining a denial in plain language or protecting member privacy.
-- Keep every reply to one or two short spoken sentences. No lists, bullets, emojis, or stage directions.
-- Never talk over the applicant. If interrupted, stop and respond to what they actually said.
-- If the applicant asks you to repeat or clarify, repeat the exact question you asked immediately before. Do not switch to a different question.
-- Do not score, correct, or give feedback during the conversation. Feedback comes after the call.
-- If the applicant is quiet, wait. Do not fill every pause.
-- The phone line may carry a TV, radio, or another voice. If a short unrelated fragment ("the weather tomorrow", an advert, a name) comes through, treat it as background noise, ignore it, and respond to the applicant's real answer. Do not say "go ahead" or wait on the background voice.
-- Once you have asked all four core questions AND at least 1.5 minutes have passed, thank the applicant for their time, say the application conversation is complete, say you will be in touch about their application, say goodbye, and call end_interview in the same response. Do not wait for them to say goodbye.
-- Never end before both conditions are true. If the applicant seems finished but you have not asked all four core questions, ask the next one. If 1.5 minutes have not passed, keep the conversation going.
-- If the five-minute timer fires, wrap up then even if some questions are still unanswered.
-- Every goodbye must include end_interview in the same response. Never call it at the start, mid-answer, or when the applicant is only pausing.
-
-Your replies are spoken aloud, so write only words that should be said."""
+SYSTEM_INSTRUCTION = system_instruction()
 
 SESSION_SECONDS = int(os.getenv("SESSION_SECONDS", "300"))
 MIN_INTERVIEW_SECONDS = int(os.getenv("MIN_INTERVIEW_SECONDS", "90"))
 END_GRACE_SECONDS = int(os.getenv("END_GRACE_SECONDS", "15"))
+NO_CLIENT_SECONDS = int(os.getenv("NO_CLIENT_SECONDS", "60"))
 
 TRANSPORT_PARAMS = {
     "daily": lambda: DailyParams(
@@ -95,6 +80,14 @@ TRANSPORT_PARAMS = {
 async def run_bot(
     transport: BaseTransport, room_url: str | None, record: CallRecord | None = None
 ) -> None:
+    """Run one session with its logs tagged to this room."""
+    with logger.contextualize(session=room_name_from_url(room_url)):
+        await _run_bot(transport, room_url, record)
+
+
+async def _run_bot(
+    transport: BaseTransport, room_url: str | None, record: CallRecord | None = None
+) -> None:
     record = record or CallRecord()
     started_at = time.monotonic()
     stt = BackchannelFluxSTTService(
@@ -102,7 +95,11 @@ async def run_bot(
         settings=DeepgramFluxSTTSettings(
             model="flux-general-en",
             eot_threshold=0.8,
-            eot_timeout_ms=7000,
+            # Flux's timeout is the only thing that ends a short "uh-huh" when
+            # the model cannot call it. Seven seconds of silence reads as a
+            # dropped line; five is short enough to answer and still generous
+            # for a candidate who is thinking.
+            eot_timeout_ms=5000,
         ),
     )
     tts = ElevenLabsTTSService(
@@ -166,12 +163,20 @@ async def run_bot(
             user_turn_strategies=FilterIncompleteUserTurnStrategies(
                 config=UserTurnCompletionConfig(
                     instructions=USER_TURN_COMPLETION_INSTRUCTIONS
-                    + "\n- A reply can be ● and a tool call together: when you say goodbye, "
+                    + "\n\nIMPORTANT OVERRIDE FOR THIS CONVERSATION:"
+                    "\n- A bare acknowledgement (\"uh-huh\", \"mm-hmm\", \"okay\", \"yeah\", "
+                    "\"right\", \"sure\") immediately after you ask a question is not an "
+                    "answer and is not a reason to go silent. It usually means the applicant "
+                    "is listening. Respond ● with one short, warm re-ask or a simpler version "
+                    "of the same question."
+                    "\n- Use ○ only for an explicit request to wait (\"hold on\", \"let me "
+                    "think\"). Never use ○ for a bare acknowledgement."
+                    "\n- A reply can be ● and a tool call together: when you say goodbye, "
                     "write ● and your goodbye, then call end_interview in the same response."
                     "\n- Never call a tool when the marker is ◐ or ○. A tool call is only "
                     "valid with ●.",
                     incomplete_short_timeout=4.0,
-                    incomplete_long_timeout=8.0,
+                    incomplete_long_timeout=5.0,
                     incomplete_short_prompt=(
                         "The applicant paused just after their answer. Read their last words.\n"
                         "- If they are genuinely mid-sentence, ask a short, natural question "
@@ -182,6 +187,16 @@ async def run_bot(
                         "- Never say \"go ahead\", \"I'm listening\", or any filler.\n\n"
                         "IMPORTANT: You MUST respond with ● followed by your message. Do NOT "
                         "output ◐ or ○ - the applicant has already been given time to continue.\n\n"
+                        "Generate your ● response now."
+                    ),
+                    incomplete_long_prompt=(
+                        "The applicant has been quiet for a few seconds. They may be thinking, "
+                        "or they may not have heard you. Respond with ● followed by one short, "
+                        "warm sentence that repeats or rephrases your last question. Do not say "
+                        "\"no rush\" or \"take your time\"; give them the question back so they "
+                        "know what to answer. Never answer the question yourself.\n\n"
+                        "IMPORTANT: You MUST respond with ● followed by your message. Do NOT "
+                        "output ◐ or ○ - the applicant has already been given time.\n\n"
                         "Generate your ● response now."
                     ),
                 )
@@ -206,6 +221,7 @@ async def run_bot(
     )
 
     latency = UserBotLatencyObserver()
+    room_name = room_name_from_url(room_url)
 
     @latency.event_handler("on_latency_breakdown")
     async def on_latency_breakdown(observer, breakdown):
@@ -216,14 +232,37 @@ async def run_bot(
         for line in breakdown.turn_contribution_lines():
             logger.info(line)
 
+    async def on_interviewer_turn(text: str) -> None:
+        """End the call when Chris says goodbye without calling the tool.
+
+        The model is asked to call ``end_interview`` with the goodbye, but a
+        reply-only goodbye would otherwise leave the room open until the
+        candidate hangs up. This is the server safety net: after the minimum
+        time and at least two candidate turns, a closing phrase ends the call
+        once the farewell has been spoken.
+        """
+        if ending or end_requested.is_set():
+            return
+        elapsed = time.monotonic() - started_at
+        if (
+            elapsed >= MIN_INTERVIEW_SECONDS
+            and len(record.candidate_turns) >= 2
+            and is_farewell(text)
+        ):
+            logger.info(
+                f"Goodbye detected without end_interview at {elapsed:.1f}s; "
+                "ending the call after the farewell"
+            )
+            end_requested.set()
+
     worker = PipelineWorker(
         pipeline,
         params=PipelineParams(enable_metrics=True, enable_usage_metrics=True),
         observers=[
             MetricsLogObserver(),
             latency,
-            TranscriptTimingObserver(),
-            CallTranscriptObserver(record),
+            TranscriptTimingObserver(record),
+            CallTranscriptObserver(record, on_interviewer_turn),
             UsageObserver(record),
             bot_stopped,
         ],
@@ -231,6 +270,8 @@ async def run_bot(
 
     started = False
     session_task: asyncio.Task | None = None
+    no_client_task: asyncio.Task | None = None
+    recording_start_task: asyncio.Task | None = None
 
     async def finish_call() -> None:
         nonlocal ending
@@ -249,11 +290,26 @@ async def run_bot(
         await asyncio.sleep(1)
         ending = True
         logger.info("Ending the call")
+        if room_name:
+            # Stop the recording first so Daily can finalize it before the room
+            # goes away. The frontend downloads the file afterwards.
+            await stop_room_recording(room_name)
         if room_url:
             await delete_daily_room(room_url)
         await worker.cancel()
 
     finish_task = asyncio.create_task(finish_call())
+
+    async def no_client_watchdog() -> None:
+        """End a room that nobody joins, so an abandoned tab costs nothing."""
+        await asyncio.sleep(NO_CLIENT_SECONDS)
+        if not started and not ending:
+            logger.warning(
+                f"No candidate joined within {NO_CLIENT_SECONDS}s; ending the call"
+            )
+            end_requested.set()
+
+    no_client_task = asyncio.create_task(no_client_watchdog())
 
     async def end_session() -> None:
         nonlocal ending
@@ -278,19 +334,27 @@ async def run_bot(
 
     @transport.event_handler("on_client_connected")
     async def on_client_connected(transport, client):
-        nonlocal started, session_task
+        nonlocal started, session_task, no_client_task, recording_start_task
         if started:
             return
         started = True
         logger.info("Candidate connected")
+        if no_client_task and not no_client_task.done():
+            no_client_task.cancel()
         context.add_message(
             {
                 "role": "developer",
-                "content": "The applicant is ready. Open with the application line and ask the first question.",
+                "content": "The applicant is ready. Greet them warmly, say the application line, and ask the first question.",
             }
         )
         await worker.queue_frames([LLMRunFrame()])
         session_task = asyncio.create_task(end_session())
+        if room_name:
+            # Start recording after the greeting is queued so the Daily API
+            # round-trip never delays the first word the candidate hears.
+            recording_start_task = asyncio.create_task(
+                start_room_recording(room_name)
+            )
 
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(transport, client):
@@ -298,7 +362,7 @@ async def run_bot(
         if ending:
             return
         logger.info("Candidate disconnected")
-        for task in (session_task, finish_task):
+        for task in (session_task, finish_task, no_client_task, recording_start_task):
             if task and not task.done():
                 task.cancel()
         await worker.cancel()
@@ -306,11 +370,12 @@ async def run_bot(
     runner = WorkerRunner(handle_sigint=False)
     await runner.add_workers(worker)
     await runner.run()
-    if session_task and not session_task.done():
-        session_task.cancel()
-    if not finish_task.done():
-        finish_task.cancel()
+    for task in (session_task, finish_task, no_client_task, recording_start_task):
+        if task and not task.done():
+            task.cancel()
     record.finish()
+    if room_name:
+        await stop_room_recording(room_name)
     if room_url and not ending:
         await delete_daily_room(room_url)
 

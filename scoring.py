@@ -26,7 +26,10 @@ Rubric:
   or more long pauses is 1-3.
 - Clarity: how easily a listener understood the answer, not how native it sounded.
   Never penalise accent. Use only words or phrases that were genuinely hard to follow.
-  Fully understandable is 8-10; a few unclear words 6-7; hard to follow in places 4-5.
+  Speech recognition is imperfect: do not penalise a nonsense phrase, a misheard name,
+  or a word that does not fit the sentence when the rest of the answer is clear. Do not
+  quote a likely transcription error as an example of unclear speech. Fully understandable
+  is 8-10; a few unclear words 6-7; hard to follow in places 4-5.
 - Pace is computed separately from words_per_minute. 110-160 is a comfortable band;
   the app applies that range and reports good, a little slow/fast, or too slow/fast.
 - Grammar: tense, articles, prepositions and word order that affect meaning. Ignore
@@ -34,8 +37,10 @@ Rubric:
   8-10; occasional slips 6-7; frequent errors that obscure meaning 4-5.
 
 Give 2 or 3 tips. Each tip must quote the candidate's exact words. Prefer one concrete
-change per tip. Do not invent examples. If there is too little candidate speech, say so
-in the summary and return no tips.
+change per tip. Do not invent examples. If a phrase looks garbled or like a speech
+recognition error, choose a different, clearly heard quote; if there is no reliable
+quote, omit the tip. If there is too little candidate speech, say so in the summary
+and return no tips.
 
 The measured metadata is authoritative. Fluency notes should cite filler_count and
 long_pause_count; clarity notes should quote the hard-to-follow words; grammar notes

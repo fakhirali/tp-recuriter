@@ -7,6 +7,13 @@ from loguru import logger
 from pipecat.transports.daily.utils import DailyRESTHelper
 
 
+def room_name_from_url(room_url: str | None) -> str | None:
+    """Return the last path segment of a Daily room URL."""
+    if not room_url:
+        return None
+    return room_url.rstrip("/").rsplit("/", 1)[-1] or None
+
+
 async def delete_daily_room(room_url: str) -> None:
     """Delete a room created for this session, ending the call for everyone."""
     # An existing room supplied by the developer is not ours to delete.

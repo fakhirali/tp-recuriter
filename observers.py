@@ -1,7 +1,9 @@
 """Observers that write timing and transcript data to the session log."""
 
 import asyncio
+import inspect
 import time
+from collections.abc import Awaitable, Callable
 
 from loguru import logger
 from pipecat.frames.frames import (
@@ -15,6 +17,8 @@ from pipecat.frames.frames import (
 from pipecat.observers.base_observer import BaseObserver, FramePushed
 
 from transcript import CallRecord
+
+InterviewerTurnHandler = Callable[[str], Awaitable[None] | None]
 
 
 class CandidateTranscriptObserver(BaseObserver):
@@ -43,9 +47,14 @@ class CandidateTranscriptObserver(BaseObserver):
 class CallTranscriptObserver(BaseObserver):
     """Record both sides of a cascaded call for post-call scoring."""
 
-    def __init__(self, record: CallRecord) -> None:
+    def __init__(
+        self,
+        record: CallRecord,
+        on_interviewer_turn: InterviewerTurnHandler | None = None,
+    ) -> None:
         super().__init__(observe_every_push=False)
         self._record = record
+        self._on_interviewer_turn = on_interviewer_turn
         self._reply: list[str] = []
 
     async def on_push_frame(self, data: FramePushed) -> None:
@@ -58,8 +67,13 @@ class CallTranscriptObserver(BaseObserver):
         elif isinstance(frame, LLMTextFrame):
             self._reply.append(frame.text)
         elif isinstance(frame, LLMFullResponseEndFrame):
-            self._record.add_interviewer("".join(self._reply))
+            text = "".join(self._reply)
             self._reply = []
+            self._record.add_interviewer(text)
+            if self._on_interviewer_turn and text.strip():
+                result = self._on_interviewer_turn(text)
+                if inspect.isawaitable(result):
+                    await result
 
 
 class BotStoppedObserver(BaseObserver):
@@ -84,10 +98,16 @@ class TranscriptTimingObserver(BaseObserver):
     the audio window it transcribed. The gap between the last word and the end
     of that window is the end-of-turn wait; adding it to the time until the bot
     speaks gives the candidate-perceived response latency, with no VAD needed.
+
+    Pipecat's latency observer opens its cycle on ``VADUserStoppedSpeakingFrame``,
+    which this pipeline never emits because Flux owns end-of-turn detection. The
+    measured turn latency therefore also goes into the call record here, so the
+    admin viewer has real response times.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, record: CallRecord | None = None) -> None:
         super().__init__(observe_every_push=False)
+        self._record = record
         self._last_word_at: float | None = None
         self._eot_wait: float = 0.0
 
@@ -123,4 +143,6 @@ class TranscriptTimingObserver(BaseObserver):
                 f"TURN LATENCY | last_word_to_bot={latency:.3f}s "
                 f"(eot_wait={self._eot_wait:.3f}s)"
             )
+            if self._record:
+                self._record.add_response_latency(latency)
             self._last_word_at = None

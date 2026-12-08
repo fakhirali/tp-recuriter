@@ -49,6 +49,7 @@ def save_call(
         "usage": asdict(record.usage),
         "scoring_usage": asdict(record.scoring),
         "response_latencies": list(record.response_latencies),
+        "recording_file": session.get("recording_file"),
         "log_file": log_file,
         "archived_at": _iso(time.time()),
     }

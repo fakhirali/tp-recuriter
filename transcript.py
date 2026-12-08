@@ -6,6 +6,9 @@ from dataclasses import dataclass, field
 
 TURN_MARKERS = re.compile(r"[●◐○]")
 FILLERS = re.compile(r"\b(um|uh|erm|hmm|mm|mhm)\b", re.IGNORECASE)
+# Consecutive turns from the same speaker closer than this are one turn: the
+# live model and the STT both emit a sentence in pieces sometimes.
+MERGE_WINDOW_SECONDS = 3.0
 
 
 @dataclass
@@ -55,8 +58,23 @@ class CallRecord:
 
     def _add(self, role: str, text: str, words: list[dict] | None = None) -> None:
         text = self._clean(text)
-        if text:
-            self.turns.append(Turn(role, text, time.time(), words or []))
+        if not text:
+            return
+        now = time.time()
+        if self.turns:
+            previous = self.turns[-1]
+            if (
+                previous.role == role
+                and now - previous.at <= MERGE_WINDOW_SECONDS
+                and not previous.text.endswith((".", "?", "!"))
+            ):
+                # A speaker's turn split into pieces is still one turn.
+                previous.text = f"{previous.text} {text}".strip()
+                previous.at = now
+                if words:
+                    previous.words.extend(words)
+                return
+        self.turns.append(Turn(role, text, now, words or []))
 
     def add_candidate(self, text: str, result: dict | None = None) -> None:
         words = []
@@ -103,7 +121,9 @@ class CallRecord:
             speech_seconds += max(0.0, turn.words[-1]["end"] - turn.words[0]["start"])
             for previous, current in zip(turn.words, turn.words[1:]):
                 gap = current["start"] - previous["end"]
-                if gap > 0.6:
+                # A breath or a short clause break is normal speech. Only a
+                # full second or more reads as a real pause to a listener.
+                if gap >= 1.0:
                     gaps.append(gap)
 
         if speech_seconds > 0:

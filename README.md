@@ -2,10 +2,10 @@
 
 A five-minute voice application conversation for an entry-level customer service
 representative role at a health insurance company. The candidate opens a link on
-their phone, agrees to the recording notice, and talks to Chris, who opens with
-“We would like to know more about you regarding the customer service
-application.” After the call they get feedback on fluency, clarity, pace and
-grammar, with two or three tips quoted from what they said.
+their phone, agrees to the recording notice, and talks to Chris, who greets them
+warmly and opens with “We would like to know more about you regarding the
+customer service application.” After the call they get feedback on fluency,
+clarity, pace and grammar, with two or three tips quoted from what they said.
 
 Questions are specific to health insurance member services: why this role, a time
 they helped someone upset, and how they would explain a denied claim and the next
@@ -115,10 +115,13 @@ Daily input -> Flux STT (+ backchannel gate) -> user aggregator
   before deleting the Daily room. That ends the call for the candidate too, not
   just the bot. The tool is server-gated: before 1.5 minutes it returns an
   error instead of ending the call, so a premature or injected tool call
-  cannot cut the interview short.
+  cannot cut the interview short. If the model says goodbye but forgets the
+  tool, the server sees the closing phrase after at least two candidate turns
+  and ends the call once the farewell has played.
 - At five minutes the timer prompts Chris to wrap up and call the tool, even if
   some questions are unanswered. If he does not, a fallback ends the call after
-  `END_GRACE_SECONDS`.
+  `END_GRACE_SECONDS`. A room that no candidate joins is closed after
+  `NO_CLIENT_SECONDS`, so an abandoned tab does not run a bot for five minutes.
 
 ## Feedback
 
@@ -134,9 +137,11 @@ and labelled against a fixed band: below 90 is **too slow**, 90–109 **a little
 slow**, 110–160 **good**, 161–180 **a little fast**, and above 180 **too fast**.
 The score follows the band, and the card shows the label, the measured wpm and
 the band. Fluency is capped by the measured disfluency numbers for calls with at
-least 40 candidate words: 8+ fillers/min caps it at 4, 5+ at 5, 3+ at 7, and two
-or more long pauses cap it at 7. The page also lists the measured inputs behind
-the scores: words, speech seconds, wpm, fillers and long pauses.
+least 40 candidate words: 8+ fillers/min caps it at 4, 5+ at 5, 3+ at 7, and four
+or more long pauses cap it at 5 (two or more cap it at 7). The page also lists the
+measured inputs behind the scores: words, speech seconds, wpm, fillers and long
+pauses. A long pause is a full second or more inside one answer, so a normal
+breath or a short clause break is not counted.
 
 “Try again” appears on the feedback partial after results are shown, not on the
 post-call screen, so the candidate sees their score before the option to restart.
@@ -185,11 +190,15 @@ is not linked from any candidate page, requires the token in the path, returns
 room, end-to-end duration, p95 response latency and cost. Each call opens to its
 scores, cost breakdown, timing, usage, transcript, and the raw Pipecat log. The
 timing block reports end-to-end call duration plus response latency p50, p95,
-max and average, computed from the user-stop-to-bot-start measurements Pipecat's
-latency observer emits for each turn.
+max and average. On the cascade build the latency is derived from Flux's word
+timings and the bot's first audio frame, because Pipecat's latency observer
+waits for a VAD stop event that Flux replaces; the live build keeps Pipecat's
+observer.
 
 The archive lives on disk, so it survives restarts. Set `CALL_ARCHIVE_DIR` to
-change the location.
+change the location. Each call detail page also has an audio player for the
+saved recording, or a note that no audio was saved for calls made before the
+recording path was fixed. Recordings are stored under `CALL_RECORDING_DIR`.
 
 ## Evals
 
@@ -214,18 +223,26 @@ commands.
 
 ## Recording
 
-Sessions use Daily cloud-audio-only recording. The session server enables it
-when it creates the room and candidate token:
+Sessions use Daily cloud audio-only recording. The room is created with
+`enable_recording: "cloud-audio-only"`. When the candidate joins, the bot starts
+the recording through the Daily REST API as `cloud-audio-only`, so the file is
+audio without video composition charges. Daily's `start_cloud_recording` token
+flag is not used: it only works with the plain `cloud` mode, which is why it
+silently produced no recording before.
 
 ```json
-{
-  "enable_recording": "cloud-audio-only",
-  "start_cloud_recording": true
-}
+{ "type": "cloud-audio-only" }
 ```
 
-Recording is a separate consent from processing. The recording is the mixed
-call; a clean candidate WAV for scoring will come from the worker later.
+The recording is stopped before the room is deleted and finalized in Daily's
+cloud. The front end then polls for it and downloads it to
+`logs/recordings/<session_id>.m4a`; the call detail page in the admin viewer
+plays it and offers a download. The recording is the mixed call; a clean
+candidate WAV for scoring will come from the worker later.
+
+Recording is a separate consent from processing. If a call predates this
+recording path, or Daily never started one, the admin page says no audio was
+saved for that call; the transcript and scores are still available.
 
 ## Configuration
 
@@ -243,8 +260,11 @@ call; a clean candidate WAV for scoring will come from the worker later.
 | `SESSION_SECONDS` | Hard maximum interview length, default 300 |
 | `MIN_INTERVIEW_SECONDS` | Minimum before the agent may end, default 90 |
 | `END_GRACE_SECONDS` | Fallback wait if `end_interview` is not called, default 15 |
+| `NO_CLIENT_SECONDS` | Close a room nobody joined after this many seconds, default 60 |
 | `ADMIN_TOKEN` | Private call-viewer token; URL is `/admin/calls/<token>` |
 | `CALL_ARCHIVE_DIR` | Finished-call archive, default `logs/calls` |
+| `CALL_RECORDING_DIR` | Downloaded call audio, default `logs/recordings` |
+| `RECORDING_WAIT_SECONDS` | Wait for Daily to finalize a recording, default 180 |
 | `EVAL_JUDGE_MODEL` | Pipecat Evals judge, default `gpt-6-luna` |
 | `EVAL_CANDIDATE_VOICE_ID` | Eval caller voice; defaults to Sarah (US female) |
 

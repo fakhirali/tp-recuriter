@@ -49,38 +49,22 @@ from pipecat.turns.user_turn_strategies import (
 from pipecat.workers.runner import WorkerRunner
 
 from costs import UsageObserver, log_call_cost
-from daily_room import delete_daily_room
+from daily_room import delete_daily_room, room_name_from_url
+from interview import is_farewell, system_instruction
 from observers import BotStoppedObserver, CandidateTranscriptObserver
+from recordings import start_room_recording, stop_room_recording
 from session_log import LogSink, setup_session_logging
 from transcript import CallRecord
 
 load_dotenv(override=True)
 
-# Same interviewer brief as bot.py, kept here so this entrypoint stands alone.
-SYSTEM_INSTRUCTION = """You are Chris, a warm recruiter for an entry-level customer service representative role at a health insurance company. You are having a short conversation with an applicant about their customer service application.
-
-Open exactly with: "We would like to know more about you regarding the customer service application." Then ask the first question.
-
-Run a short application conversation. The five-minute timer is a maximum, not a target.
-- Ask one question at a time. Cover all four core questions: tell me about yourself; why you are interested in this customer service role; a time you helped someone who was upset or frustrated; a member says their health insurance claim was denied and is upset — how you would handle the call and explain the next steps.
-- This is a health insurance member services team. Ask one short follow-up if an answer is thin, especially about explaining a denial in plain language or protecting member privacy.
-- Keep every reply to one or two short spoken sentences. No lists, bullets, emojis, or stage directions.
-- Never talk over the applicant. If interrupted, stop and respond to what they actually said.
-- If the applicant asks you to repeat or clarify, repeat the exact question you asked immediately before. Do not switch to a different question.
-- Do not score, correct, or give feedback during the conversation. Feedback comes after the call.
-- If the applicant is quiet, wait. Do not fill every pause. Never say "mm-hmm", "okay", "right", or any filler while the applicant is mid-answer. Wait silently.
-- The phone line may carry a TV, radio, or another voice. If a short unrelated fragment ("the weather tomorrow", an advert, a name) comes through, treat it as background noise, ignore it, and respond to the applicant's real answer. Do not say "go ahead" or wait on the background voice.
-- If the applicant's sentence ends on a word like "for", "and", "because", or "to", they are not finished. Wait silently; do not thank them or ask a question until the thought is complete. If they stop mid-sentence, wait at least 8 seconds of silence before speaking.
-- Once you have asked all four core questions AND at least 1.5 minutes have passed, thank the applicant for their time, say the application conversation is complete, say you will be in touch about their application, say goodbye, and ask the backend to end the call in the same turn. Do not wait for them to say goodbye.
-- Never end before both conditions are true. If the applicant seems finished but you have not asked all four core questions, ask the next one. If 1.5 minutes have not passed, keep the conversation going.
-- If the five-minute timer fires, wrap up then even if some questions are still unanswered.
-- Every goodbye must ask the backend to end the call in the same response. Never use the backend at the start, mid-answer, or when the applicant is only pausing.
-
-Your replies are spoken aloud, so write only words that should be said."""
+# Same interviewer brief as bot.py, through one shared source.
+SYSTEM_INSTRUCTION = system_instruction(live=True)
 
 SESSION_SECONDS = int(os.getenv("SESSION_SECONDS", "300"))
 MIN_INTERVIEW_SECONDS = int(os.getenv("MIN_INTERVIEW_SECONDS", "90"))
 END_GRACE_SECONDS = int(os.getenv("END_GRACE_SECONDS", "15"))
+NO_CLIENT_SECONDS = int(os.getenv("NO_CLIENT_SECONDS", "60"))
 
 TRANSPORT_PARAMS = {
     "daily": lambda: DailyParams(
@@ -102,10 +86,40 @@ def _store_enabled() -> bool:
 async def run_bot(
     transport: BaseTransport, room_url: str, record: CallRecord | None = None
 ) -> None:
+    """Run one session with its logs tagged to this room."""
+    with logger.contextualize(session=room_name_from_url(room_url)):
+        await _run_bot(transport, room_url, record)
+
+
+async def _run_bot(
+    transport: BaseTransport, room_url: str, record: CallRecord | None = None
+) -> None:
     record = record or CallRecord()
     started_at = time.monotonic()
     end_requested = asyncio.Event()
     bot_stopped = BotStoppedObserver()
+    room_name = room_name_from_url(room_url)
+    started = False
+    ending = False
+    end_task: asyncio.Task | None = None
+    no_client_task: asyncio.Task | None = None
+    recording_start_task: asyncio.Task | None = None
+
+    def maybe_end_on_farewell(text: str) -> None:
+        """End the call when Chris says goodbye but the backend misses it."""
+        if ending or end_requested.is_set():
+            return
+        elapsed = time.monotonic() - started_at
+        if (
+            elapsed >= MIN_INTERVIEW_SECONDS
+            and len(record.candidate_turns) >= 2
+            and is_farewell(text)
+        ):
+            logger.info(
+                f"Goodbye detected without end_interview at {elapsed:.1f}s; "
+                "ending the call after the farewell"
+            )
+            end_requested.set()
 
     @tool_options(cancel_on_interruption=False)
     async def end_interview(params: FunctionCallParams):
@@ -212,6 +226,7 @@ async def run_bot(
         if text:
             logger.info(f"[chris] {text}")
             record.add_interviewer(text)
+            maybe_end_on_farewell(text)
 
     worker = PipelineWorker(
         pipeline,
@@ -225,10 +240,6 @@ async def run_bot(
             bot_stopped,
         ],
     )
-
-    started = False
-    ending = False
-    end_task: asyncio.Task | None = None
 
     async def finish_call() -> None:
         nonlocal ending
@@ -245,12 +256,25 @@ async def run_bot(
         await asyncio.sleep(1)
         ending = True
         logger.info("Ending the call")
+        if room_name:
+            await stop_room_recording(room_name)
         await delete_daily_room(room_url)
         # EndFrame drains in-flight frames and lets the live service close its
         # session (which finalizes a stored recording) instead of cutting it off.
         await worker.stop_when_done()
 
     finish_task = asyncio.create_task(finish_call())
+
+    async def no_client_watchdog() -> None:
+        """End a room that nobody joins, so an abandoned tab costs nothing."""
+        await asyncio.sleep(NO_CLIENT_SECONDS)
+        if not started and not ending:
+            logger.warning(
+                f"No candidate joined within {NO_CLIENT_SECONDS}s; ending the call"
+            )
+            end_requested.set()
+
+    no_client_task = asyncio.create_task(no_client_watchdog())
 
     async def end_session() -> None:
         await asyncio.sleep(SESSION_SECONDS)
@@ -284,19 +308,27 @@ async def run_bot(
 
     @transport.event_handler("on_client_connected")
     async def on_client_connected(transport, client):
-        nonlocal started, end_task
+        nonlocal started, end_task, recording_start_task
         if started:
             return
         started = True
         logger.info("Candidate connected")
+        if no_client_task and not no_client_task.done():
+            no_client_task.cancel()
         context.add_message(
             {
                 "role": "developer",
-                "content": "The applicant is ready. Open with the application line and ask the first question.",
+                "content": "The applicant is ready. Greet them warmly, say the application line, and ask the first question.",
             }
         )
         await worker.queue_frames([LLMRunFrame()])
         end_task = asyncio.create_task(end_session())
+        if room_name:
+            # Queue the greeting first; the recording call is server-side and
+            # must not delay the applicant hearing Chris.
+            recording_start_task = asyncio.create_task(
+                start_room_recording(room_name)
+            )
 
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(transport, client):
@@ -304,7 +336,7 @@ async def run_bot(
         if ending:
             return
         logger.info("Candidate disconnected")
-        for task in (end_task, finish_task):
+        for task in (end_task, finish_task, no_client_task, recording_start_task):
             if task and not task.done():
                 task.cancel()
         end_task = None
@@ -313,11 +345,13 @@ async def run_bot(
     runner = WorkerRunner(handle_sigint=False)
     await runner.add_workers(worker)
     await runner.run()
-    for task in (end_task, finish_task):
+    for task in (end_task, finish_task, no_client_task, recording_start_task):
         if task and not task.done():
             task.cancel()
     record.finish()
 
+    if room_name:
+        await stop_room_recording(room_name)
     if room_url and not ending:
         await delete_daily_room(room_url)
 

@@ -12,13 +12,15 @@ from dotenv import load_dotenv
 from fasthtml.common import *
 from loguru import logger
 from pipecat.transports.daily.transport import DailyParams, DailyTransport
-from starlette.responses import PlainTextResponse, Response
+from starlette.requests import Request
+from starlette.responses import FileResponse, PlainTextResponse, RedirectResponse, Response
 
 from bot import SESSION_SECONDS, run_bot, setup_logging, stop_logging
 from bot_live import run_bot as run_live_bot
 from bot_live import setup_logging as setup_live_logging
 from call_store import load_call, load_calls, read_log, save_call
 from costs import log_call_cost
+from recordings import fetch_room_recording, recording_started, saved_recording
 from scoring import score_interview
 from transcript import CallRecord
 
@@ -28,6 +30,13 @@ app, rt = fast_app()
 
 SESSIONS: dict[str, dict] = {}
 RESULTS: dict[str, dict] = {}
+
+# A double tap, a refresh, or a browser retry must not create a second room and
+# a second bot. Reuse an active session for this browser, and debounce the
+# first request by client address before the cookie exists.
+START_DEBOUNCE_SECONDS = 15
+START_LOCK = asyncio.Lock()
+RECENT_STARTS: dict[str, tuple[float, str]] = {}
 
 ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "").strip()
 if not ADMIN_TOKEN:
@@ -231,6 +240,10 @@ def landing(action, mode: str = "cascade"):
                 Button("Tell us about you", type="submit"),
                 action=action,
                 method="post",
+                onsubmit=(
+                    "const button=this.querySelector('button');"
+                    "if(button){button.disabled=true;button.textContent='Starting…';}"
+                ),
             ),
             P("Live conversation", cls="muted") if mode == "live" else "",
             cls="card",
@@ -263,6 +276,10 @@ async def create_daily_session() -> dict:
                 "name": name,
                 "properties": {
                     "exp": exp,
+                    # Allow audio-only recording. The recording itself is
+                    # started from the server once the candidate is in the
+                    # room; Daily's start_cloud_recording token flag is only
+                    # honoured for the plain "cloud" mode.
                     "enable_recording": "cloud-audio-only",
                     "max_participants": 2,
                 },
@@ -279,8 +296,6 @@ async def create_daily_session() -> dict:
                     "room_name": name,
                     "user_name": "Candidate",
                     "exp": exp,
-                    "enable_recording": "cloud-audio-only",
-                    "start_cloud_recording": True,
                 }
             },
         )
@@ -341,6 +356,25 @@ def _log_file(session: dict) -> str | None:
     return str(path) if path else None
 
 
+async def _with_session_logs(room_name: str | None, work) -> None:
+    """Run one follow-up task with logs tagged to the session."""
+    with logger.contextualize(session=room_name):
+        await work
+
+
+async def capture_recording(session_id: str, session: dict) -> None:
+    """Download the Daily recording once the call has finished."""
+    room_name = session.get("room_name")
+    if not room_name or not recording_started(room_name):
+        return
+    path = await fetch_room_recording(room_name, session_id)
+    if not path:
+        return
+    session["recording_file"] = str(path)
+    save_call(session_id, session, _log_file(session))
+    logger.info(f"Attached recording to UI session {session_id}")
+
+
 async def score_session(session_id: str, session: dict) -> None:
     """Score as soon as the call ends, not when the result page is opened."""
     record = session.get("record")
@@ -383,56 +417,124 @@ def end_session(session_id: str, task: asyncio.Task) -> None:
     if record:
         record.finish()
     RESULTS[session_id] = session
+    room_name = session.get("room_name")
     if record:
         # Make the call visible immediately; scoring replaces this archive
         # with the scored and costed version when it finishes.
         save_call(session_id, session, _log_file(session))
-        session["scoring_task"] = asyncio.create_task(score_session(session_id, session))
+        session["scoring_task"] = asyncio.create_task(
+            _with_session_logs(room_name, score_session(session_id, session))
+        )
+        if room_name and recording_started(room_name):
+            session["recording_task"] = asyncio.create_task(
+                _with_session_logs(room_name, capture_recording(session_id, session))
+            )
     else:
         stop_logging(session["log_sink"])
 
     logger.info(f"Ended UI session {session_id}")
 
 
-async def start_session(mode: str):
-    session = await create_daily_session()
-    session_id = uuid.uuid4().hex
+def _client_key(request: Request) -> str:
+    """Identify a browser before its session cookie exists."""
+    cookie = request.cookies.get("tp_session")
+    if cookie:
+        return f"cookie:{cookie}"
+    forwarded = request.headers.get("x-forwarded-for", "")
+    host = forwarded.split(",")[0].strip()
+    if not host and request.client:
+        host = request.client.host
+    return f"ip:{host}"
 
-    if mode == "live":
-        session["log_sink"] = setup_live_logging(session["room_url"])
-        runner = run_live_bot
-    else:
-        session["log_sink"] = setup_logging(session["room_url"])
-        runner = run_bot
 
-    transport = DailyTransport(
-        session["room_url"],
-        session["bot_token"],
-        "Chris",
-        params=DailyParams(audio_in_enabled=True, audio_out_enabled=True),
-    )
-    record = CallRecord()
-    session["record"] = record
-    task = asyncio.create_task(runner(transport, session["room_url"], record))
-    session["task"] = task
-    session["mode"] = mode
-    SESSIONS[session_id] = session
-    session["expiry"] = asyncio.create_task(expire_session(session_id, task))
-    session["monitor"] = asyncio.create_task(monitor_session(session_id, task))
-    task.add_done_callback(lambda finished: end_session(session_id, finished))
-    logger.info(f"Started {mode} UI session {session_id} in {session['room_name']}")
+def _reuse_session(request: Request, mode: str) -> str | None:
+    """Return an active session to reuse instead of creating another."""
+    candidates = [request.cookies.get("tp_session", "")]
+    recent = RECENT_STARTS.get(_client_key(request))
+    if recent and time.time() - recent[0] < START_DEBOUNCE_SECONDS:
+        candidates.append(recent[1])
+    for session_id in candidates:
+        if not session_id:
+            continue
+        existing = SESSIONS.get(session_id)
+        if (
+            existing
+            and existing.get("mode") == mode
+            and not existing["task"].done()
+        ):
+            return session_id
+    return None
 
-    return Redirect(call.to(session_id=session_id))
+
+def _remember_start(request: Request, session_id: str) -> None:
+    now = time.time()
+    RECENT_STARTS[_client_key(request)] = (now, session_id)
+    if len(RECENT_STARTS) > 256:
+        for key, (stamp, _) in list(RECENT_STARTS.items()):
+            if now - stamp > START_DEBOUNCE_SECONDS:
+                RECENT_STARTS.pop(key, None)
+
+
+async def start_session(mode: str, request: Request):
+    existing = _reuse_session(request, mode)
+    if existing:
+        logger.info(f"Reusing active {mode} session for {_client_key(request)}")
+        return Redirect(call.to(session_id=existing))
+
+    async with START_LOCK:
+        existing = _reuse_session(request, mode)
+        if existing:
+            logger.info(f"Reusing active {mode} session for {_client_key(request)}")
+            return Redirect(call.to(session_id=existing))
+
+        session = await create_daily_session()
+        session_id = uuid.uuid4().hex
+
+        if mode == "live":
+            session["log_sink"] = setup_live_logging(session["room_url"])
+            runner = run_live_bot
+        else:
+            session["log_sink"] = setup_logging(session["room_url"])
+            runner = run_bot
+
+        transport = DailyTransport(
+            session["room_url"],
+            session["bot_token"],
+            "Chris",
+            params=DailyParams(audio_in_enabled=True, audio_out_enabled=True),
+        )
+        record = CallRecord()
+        session["record"] = record
+        task = asyncio.create_task(runner(transport, session["room_url"], record))
+        session["task"] = task
+        session["mode"] = mode
+        SESSIONS[session_id] = session
+        session["expiry"] = asyncio.create_task(expire_session(session_id, task))
+        session["monitor"] = asyncio.create_task(monitor_session(session_id, task))
+        task.add_done_callback(lambda finished: end_session(session_id, finished))
+        logger.info(f"Started {mode} UI session {session_id} in {session['room_name']}")
+        _remember_start(request, session_id)
+
+        response = RedirectResponse(call.to(session_id=session_id), status_code=303)
+        response.set_cookie(
+            "tp_session",
+            session_id,
+            max_age=ROOM_TTL_SECONDS,
+            httponly=True,
+            samesite="lax",
+            secure=request.url.scheme == "https",
+        )
+        return response
 
 
 @rt("/start")
-async def post():
-    return await start_session("cascade")
+async def post(request: Request):
+    return await start_session("cascade", request)
 
 
 @rt("/live/start")
-async def live_start():
-    return await start_session("live")
+async def live_start(request: Request):
+    return await start_session("live", request)
 
 
 
@@ -839,6 +941,7 @@ def admin_call(token: str, session_id: str):
     metadata = call.get("metadata") or {}
     cost = call.get("cost") or {}
     feedback = call.get("feedback")
+    recording = saved_recording(session_id)
 
     transcript = [
         Div(
@@ -927,6 +1030,27 @@ def admin_call(token: str, session_id: str):
             cls="admin-grid",
         ),
         Div(
+            H2("Recording"),
+            Audio(
+                controls=True,
+                src=f"/admin/calls/{token}/{session_id}/recording",
+                style="width:100%;margin:8px 0;",
+            )
+            if recording
+            else P(
+                "No audio recording was saved for this call.",
+                cls="muted",
+            ),
+            A(
+                "Download audio →",
+                href=f"/admin/calls/{token}/{session_id}/recording",
+                download=recording.name,
+            )
+            if recording
+            else "",
+            cls="panel",
+        ),
+        Div(
             H2("Transcript"),
             Div(*transcript, cls="transcript")
             if transcript
@@ -954,6 +1078,33 @@ def admin_call(token: str, session_id: str):
     )
 
 
+@rt("/admin/calls/{token}/{session_id}/recording")
+def admin_call_recording(token: str, session_id: str):
+    if not _admin_ok(token):
+        return _admin_denied()
+
+    path = saved_recording(session_id)
+    if path is None:
+        return PlainTextResponse(
+            "No audio recording was saved for this call.",
+            status_code=404,
+            headers={"X-Robots-Tag": "noindex, nofollow"},
+        )
+
+    media_type = {
+        ".m4a": "audio/mp4",
+        ".mp4": "video/mp4",
+        ".wav": "audio/wav",
+        ".webm": "audio/webm",
+    }.get(path.suffix, "application/octet-stream")
+    return FileResponse(
+        path,
+        media_type=media_type,
+        filename=path.name,
+        headers={"X-Robots-Tag": "noindex, nofollow"},
+    )
+
+
 @rt("/admin/calls/{token}/{session_id}/log")
 def admin_call_log(token: str, session_id: str):
     if not _admin_ok(token):
@@ -975,4 +1126,5 @@ def admin_call_log(token: str, session_id: str):
     )
 
 
-serve(port=8000, reload=False)
+if __name__ == "__main__":
+    serve(port=8000, reload=False)
