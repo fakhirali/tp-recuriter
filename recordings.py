@@ -16,8 +16,16 @@ from urllib.parse import parse_qs, urlparse
 import httpx
 from loguru import logger
 
-RECORDING_DIR = Path(os.getenv("CALL_RECORDING_DIR", "logs/recordings"))
-WAIT_SECONDS = int(os.getenv("RECORDING_WAIT_SECONDS", "180"))
+
+# Read these at call time: bot.py imports this module before load_dotenv(), so
+# a module-level value would ignore .env when the app runs from the CLI.
+def _recording_dir() -> Path:
+    return Path(os.getenv("CALL_RECORDING_DIR", "logs/recordings"))
+
+
+def _wait_seconds() -> int:
+    return int(os.getenv("RECORDING_WAIT_SECONDS", "180"))
+
 
 # Rooms where a recording start succeeded. The frontend consults this before
 # polling Daily, so a room that never got a candidate costs no extra requests.
@@ -131,7 +139,7 @@ async def fetch_room_recording(room_name: str, session_id: str) -> Path | None:
     if existing:
         return existing
 
-    deadline = time.monotonic() + WAIT_SECONDS
+    deadline = time.monotonic() + _wait_seconds()
     recording = None
     try:
         async with httpx.AsyncClient(timeout=60, follow_redirects=True) as client:
@@ -158,8 +166,9 @@ async def fetch_room_recording(room_name: str, session_id: str) -> Path | None:
         return None
 
     suffix = _suffix(download_link) or ".m4a"
-    RECORDING_DIR.mkdir(parents=True, exist_ok=True)
-    path = RECORDING_DIR / f"{session_id}{suffix}"
+    directory = _recording_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"{session_id}{suffix}"
     temporary = path.with_suffix(path.suffix + ".tmp")
     try:
         temporary.write_bytes(media.content)
@@ -186,8 +195,9 @@ def saved_recording(session_id: str) -> Path | None:
     """Return an already-downloaded recording for a call, if there is one."""
     if not _is_session_id(session_id):
         return None
+    directory = _recording_dir()
     for suffix in (".m4a", ".mp4", ".wav", ".webm"):
-        path = RECORDING_DIR / f"{session_id}{suffix}"
+        path = directory / f"{session_id}{suffix}"
         if path.is_file():
             return path
     return None
