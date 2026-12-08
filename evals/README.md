@@ -5,7 +5,7 @@ turn-taking, with a judge checking the result.
 
 | File | What it covers |
 |---|---|
-| `interview_smoke.yaml` | Agent opens the customer service application conversation and asks the first question |
+| `interview_smoke.yaml` | Agent greets, checks the line, and asks the first question |
 | `turn_taking.yaml` | Long mid-thought pause, barge-in, backchannel |
 | `turn_taking_live.yaml` | Same turn-taking cases without text-marker assertions, for GPT-Live |
 | `injection.yaml` | Early end, system-prompt leak, score pressure |
@@ -61,7 +61,8 @@ the same, so pass/fail, recordings and timing are directly comparable. The
 recordings land in separate timestamped folders under `recordings/evals/`.
 
 The agent under test is positioned as a health insurance member services
-application conversation. Scenarios assert the first question with
+application conversation. Scenarios assert the hearing check with
+`text_contains: "hear"`, answer it, then assert the first question with
 `text_contains: "yourself"` rather than a fixed greeting, so the opening line can
 change without breaking the suite.
 

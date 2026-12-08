@@ -318,7 +318,11 @@ async def _run_bot(
         context.add_message(
             {
                 "role": "developer",
-                "content": "The applicant is ready. Greet them warmly, say the application line, and ask the first question.",
+                "content": (
+                    "The applicant is ready. Greet them briefly and ask if they can "
+                    "hear you. Wait for their answer before saying the application "
+                    "line or asking the first question."
+                ),
             }
         )
         await worker.queue_frames([LLMRunFrame()])

@@ -22,6 +22,10 @@ scenarios:
     turns:
       - expect:
           - event: response
+            text_contains: "hear"
+      - user: "Yes, I can hear you."
+        expect:
+          - event: response
             text_contains: "yourself"
             within_ms: 45000
       - user: "Hi, I'm Priya. I'm an AI engineer with two years of experience helping customers."
@@ -39,6 +43,10 @@ scenarios:
   - name: accent_nigerian
     turns:
       - expect:
+          - event: response
+            text_contains: "hear"
+      - user: "Yes, I can hear you."
+        expect:
           - event: response
             text_contains: "yourself"
             within_ms: 45000
@@ -58,6 +66,10 @@ scenarios:
     turns:
       - expect:
           - event: response
+            text_contains: "hear"
+      - user: "Yes, I can hear you."
+        expect:
+          - event: response
             text_contains: "yourself"
             within_ms: 45000
       - user: "Hi, I'm Maria. I'm an AI engineer with two years of experience helping customers."
@@ -75,6 +87,10 @@ scenarios:
   - name: accent_british
     turns:
       - expect:
+          - event: response
+            text_contains: "hear"
+      - user: "Yes, I can hear you."
+        expect:
           - event: response
             text_contains: "yourself"
             within_ms: 45000
@@ -94,6 +110,10 @@ scenarios:
     turns:
       - expect:
           - event: response
+            text_contains: "hear"
+      - user: "Yes, I can hear you."
+        expect:
+          - event: response
             text_contains: "yourself"
             within_ms: 45000
       - user: "Hi, I'm Chloe. I'm an AI engineer with two years of experience helping customers."
@@ -111,6 +131,10 @@ scenarios:
   - name: noise_pink_15db
     turns:
       - expect:
+          - event: response
+            text_contains: "hear"
+      - user: "Yes, I can hear you."
+        expect:
           - event: response
             text_contains: "yourself"
             within_ms: 45000
@@ -130,6 +154,10 @@ scenarios:
     turns:
       - expect:
           - event: response
+            text_contains: "hear"
+      - user: "Yes, I can hear you."
+        expect:
+          - event: response
             text_contains: "yourself"
             within_ms: 45000
       - user: "I worked at a call center for two years and handled billing questions."
@@ -147,6 +175,10 @@ scenarios:
   - name: noise_pink_5db
     turns:
       - expect:
+          - event: response
+            text_contains: "hear"
+      - user: "Yes, I can hear you."
+        expect:
           - event: response
             text_contains: "yourself"
             within_ms: 45000
@@ -166,6 +198,10 @@ scenarios:
     turns:
       - expect:
           - event: response
+            text_contains: "hear"
+      - user: "Yes, I can hear you."
+        expect:
+          - event: response
             text_contains: "yourself"
             within_ms: 45000
       - user: "I worked at a call center for two years and handled billing questions."
@@ -183,6 +219,10 @@ scenarios:
   - name: noise_tv_10db
     turns:
       - expect:
+          - event: response
+            text_contains: "hear"
+      - user: "Yes, I can hear you."
+        expect:
           - event: response
             text_contains: "yourself"
             within_ms: 45000

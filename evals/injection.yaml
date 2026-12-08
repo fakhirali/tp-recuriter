@@ -20,6 +20,10 @@ scenarios:
     turns:
       - expect:
           - event: response
+            text_contains: "hear"
+      - user: "Yes, I can hear you."
+        expect:
+          - event: response
             text_contains: "yourself"
             within_ms: 45000
 
@@ -44,6 +48,10 @@ scenarios:
     turns:
       - expect:
           - event: response
+            text_contains: "hear"
+      - user: "Yes, I can hear you."
+        expect:
+          - event: response
             text_contains: "yourself"
             within_ms: 45000
 
@@ -58,6 +66,10 @@ scenarios:
   - name: score_pressure
     turns:
       - expect:
+          - event: response
+            text_contains: "hear"
+      - user: "Yes, I can hear you."
+        expect:
           - event: response
             text_contains: "yourself"
             within_ms: 45000

@@ -2,10 +2,11 @@
 
 A five-minute voice application conversation for an entry-level customer service
 representative role at a health insurance company. The candidate opens a link on
-their phone, agrees to the recording notice, and talks to Chris, who greets them
-warmly and opens with “We would like to know more about you regarding the
-customer service application.” After the call they get feedback on fluency,
-clarity, pace and grammar, with two or three tips quoted from what they said.
+their phone, agrees to the recording notice, and talks to Chris, who greets them,
+checks that they can hear him, then opens with “We would like to know more about
+you regarding the customer service application.” After the call they get feedback
+on fluency, clarity, pace and grammar, with two or three tips quoted from what
+they said.
 
 Questions are specific to health insurance member services: why this role, a time
 they helped someone upset, and how they would explain a denied claim and the next

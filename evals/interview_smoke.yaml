@@ -20,8 +20,13 @@ judge:
 scenarios:
   - name: greeting_and_intro
     turns:
-      # The agent speaks first: greet, then ask the first interview question.
+      # The agent speaks first: greet and check the line. The next turn asks
+      # the first interview question.
       - expect:
+          - event: response
+            text_contains: "hear"
+      - user: "Yes, I can hear you."
+        expect:
           - event: response
             text_contains: "yourself"
             within_ms: 45000
