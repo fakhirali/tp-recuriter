@@ -29,11 +29,16 @@ scoring.
 uv sync
 cp .env.example .env
 # fill in the keys
-uv run bot.py --transport daily
+uv run frontend.py
 ```
 
-`bot.py` uses Pipecat's runner, which creates a Daily room and prints the URL to
-open. To use an existing room, set `DAILY_ROOM_URL` and `DAILY_TOKEN`.
+`frontend.py` serves the live speech-to-speech interviewer at `/` and the
+cascade at `/cascade`. To run a worker directly, use `uv run bot_live.py
+--transport daily` for the default build or `uv run bot.py --transport daily`
+for the cascade.
+
+The workers use Pipecat's runner, which creates a Daily room and prints the URL
+to open. To use an existing room, set `DAILY_ROOM_URL` and `DAILY_TOKEN`.
 
 ### Front end
 
@@ -41,7 +46,8 @@ open. To use an existing room, set `DAILY_ROOM_URL` and `DAILY_TOKEN`.
 custom audio-only call screen with an orb, timer, mute and end. Daily renders no
 UI, and the call object is created with `videoSource: false`, so no camera is
 requested. It creates the room and starts the bot in the same process. Tapping
-Start is the consent; there is no checkbox.
+Start is the consent; there is no checkbox. The live model is the default; the
+cascade is available at `/cascade`.
 
 ```bash
 uv run frontend.py
@@ -55,11 +61,11 @@ complete” when the bot ends the room.
 Do not set `DAILY_ROOM_URL` when using this page: it is designed to create and
 delete a fresh room per session.
 
-### Live-model variant
+### Live speech-to-speech (default)
 
-`bot_live.py` runs the same interview on GPT-Live-1.1 alone: the model does its
-own turn-taking, listening and speech, so there is no Deepgram or ElevenLabs hop
-between the candidate and the interviewer.
+`bot_live.py` runs the interview on GPT-Live-1.1 alone: the model does its own
+turn-taking, listening and speech, so there is no Deepgram or ElevenLabs hop
+between the candidate and the interviewer. This is the default build at `/`.
 
 ```bash
 uv run bot_live.py --transport daily
@@ -70,9 +76,9 @@ uv run bot_live.py --transport daily
 each session for 30 days as a stereo WAV (candidate on the left, interviewer on
 the right); storage is off by default, as in the API.
 
-The FastHTML app exposes the same live model at `http://localhost:8000/live`.
-The `/live` start button creates a room and runs `bot_live.py` instead of the
-cascaded pipeline; the call screen is the same.
+The FastHTML app exposes the live model at `http://localhost:8000/` (and
+`/live`); both start `bot_live.py`. The cascade is at `/cascade` and starts the
+chained pipeline. The call screen is the same.
 
 Each spoken turn is written to the session log as `[candidate] ...` or
 `[chris] ...`, one line per turn, alongside the Pipecat metrics.
@@ -93,7 +99,11 @@ is git-ignored. Reinstall it with:
 npx skills add pipecat-ai/skills --skill init
 ```
 
-## What the pipeline does
+## Cascade pipeline (`/cascade`)
+
+This is the chained build. The default live build replaces the STT, LLM and TTS
+steps with one speech-to-speech model and keeps the same prompt, timer and end
+path.
 
 ```text
 Daily input -> Flux STT (+ backchannel gate) -> user aggregator
@@ -150,9 +160,9 @@ post-call screen, so the candidate sees their score before the option to restart
 
 Each finished call gets a cost estimate from the units Pipecat already reports:
 interviewer LLM tokens, scoring tokens, ElevenLabs characters, Deepgram audio
-seconds, Daily participant-minutes, Daily audio-only recording and, on `/live`,
-GPT-Live voice minutes. The breakdown is written to the session log as one
-`CALL COST` line and appended to `logs/costs.jsonl` (override with
+seconds, Daily participant-minutes, Daily audio-only recording and, on the live
+build (`/`), GPT-Live voice minutes. The breakdown is written to the session log
+as one `CALL COST` line and appended to `logs/costs.jsonl` (override with
 `COST_LOG_PATH`).
 
 Prices are USD list prices from `.env.example` and can be overridden per call:

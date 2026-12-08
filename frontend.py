@@ -221,7 +221,11 @@ def page(*content, title: str = "Customer service application", main_cls: str = 
     )
 
 
-def landing(action, mode: str = "cascade"):
+def landing(action, mode: str = "live"):
+    mode_note = {
+        "live": "Live speech-to-speech conversation",
+        "cascade": "Chained pipeline: Deepgram → GPT-6-Luna → ElevenLabs",
+    }.get(mode, "")
     return page(
         Div(
             Div(cls="orb"),
@@ -245,7 +249,7 @@ def landing(action, mode: str = "cascade"):
                     "if(button){button.disabled=true;button.textContent='Starting…';}"
                 ),
             ),
-            P("Live conversation", cls="muted") if mode == "live" else "",
+            P(mode_note, cls="muted") if mode_note else "",
             cls="card",
         )
     )
@@ -253,12 +257,19 @@ def landing(action, mode: str = "cascade"):
 
 @rt
 def index():
-    return landing(post.to())
+    # The live speech-to-speech model is the default. The cascade is at
+    # /cascade for comparison and debugging.
+    return landing(start.to(), "live")
 
 
 @rt
 def live():
     return landing(live_start.to(), "live")
+
+
+@rt
+def cascade():
+    return landing(cascade_start.to(), "cascade")
 
 
 async def create_daily_session() -> dict:
@@ -528,13 +539,19 @@ async def start_session(mode: str, request: Request):
 
 
 @rt("/start")
-async def post(request: Request):
-    return await start_session("cascade", request)
+async def start(request: Request):
+    # Default entrypoint: the live speech-to-speech build.
+    return await start_session("live", request)
 
 
 @rt("/live/start")
 async def live_start(request: Request):
     return await start_session("live", request)
+
+
+@rt("/cascade/start")
+async def cascade_start(request: Request):
+    return await start_session("cascade", request)
 
 
 
@@ -596,7 +613,7 @@ def call(session_id: str = ""):
     )
 
 
-def feedback_view(feedback: dict, retry: bool = True):
+def feedback_view(feedback: dict, retry: bool = True, retry_href: str = "/"):
     scores = feedback.get("scores") or []
     tips = feedback.get("tips") or []
     summary = feedback.get("summary") or "Here is what stood out."
@@ -655,7 +672,7 @@ def feedback_view(feedback: dict, retry: bool = True):
             "Based on your transcript and timing. We do not score accent.",
             cls="muted small",
         ),
-        A("Try again", href=index.to(), cls="button", style="margin-top:18px;")
+        A("Try again", href=retry_href, cls="button", style="margin-top:18px;")
         if retry
         else "",
         cls="feedback",
@@ -708,7 +725,8 @@ async def score(session_id: str = ""):
         session["feedback"] = await score_interview(record)
         logger.info(f"Scored UI session {session_id}")
 
-    return feedback_view(session["feedback"])
+    retry_href = "/cascade" if session.get("mode") == "cascade" else "/"
+    return feedback_view(session["feedback"], retry_href=retry_href)
 
 
 @rt
